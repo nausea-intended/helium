@@ -81,16 +81,20 @@ import {
   getCollabWsUrl,
   getEventsWsUrl,
   getUrlCollabCode,
+  getUrlCollabServer,
   getUrlCollabToken,
   loadActivityPrefs,
   loadCollabClientKey,
   loadCollabCursorPrefs,
   loadCollabName,
+  loadCollabServerUrl,
   loadMcpCursorColor,
+  normalizeCollabWsUrl,
   resolveFolderAccess,
   saveActivityPrefs,
   saveCollabCursorPrefs,
   saveCollabName,
+  saveCollabServerUrl,
   saveMcpCursorColor,
 } from './lib/collab';
 import { CollabCrdtManager } from './lib/collabCrdt';
@@ -409,6 +413,8 @@ export default function App() {
   const [collabRoom, setCollabRoom] = React.useState<CollabRoomSnapshot | null>(null);
   const [collabConn, setCollabConn] = React.useState<'idle' | 'connecting' | 'connected' | 'reconnecting'>('idle');
   const [collabName, setCollabName] = React.useState<string>(() => loadCollabName());
+  const [collabServerUrl, setCollabServerUrl] = React.useState<string>(() => loadCollabServerUrl());
+  const [activeCollabServer, setActiveCollabServer] = React.useState<string>(() => loadCollabServerUrl());
   const [collabClientKey] = React.useState<string>(() => loadCollabClientKey());
   const [cursorPrefs, setCursorPrefs] = React.useState<LocalCursorPrefs>(() => loadCollabCursorPrefs());
   const [showAllCursors, setShowAllCursors] = React.useState(true);
@@ -419,11 +425,16 @@ export default function App() {
   const [watchingId, setWatchingId] = React.useState<string | null>(null);
   const [unreadChat, setUnreadChat] = React.useState(0);
   const collabWsRef = React.useRef<WebSocket | null>(null);
+  const collabWsUrlRef = React.useRef<string>('');
   const crdtRef = React.useRef<CollabCrdtManager>(new CollabCrdtManager());
   const collabRoomRef = React.useRef<CollabRoomSnapshot | null>(null);
   collabRoomRef.current = collabRoom;
   const collabNameRef = React.useRef(collabName);
   collabNameRef.current = collabName;
+  const collabServerUrlRef = React.useRef(collabServerUrl);
+  collabServerUrlRef.current = collabServerUrl;
+  const activeCollabServerRef = React.useRef(activeCollabServer);
+  activeCollabServerRef.current = activeCollabServer;
   const cursorPrefsRef = React.useRef(cursorPrefs);
   cursorPrefsRef.current = cursorPrefs;
   const sidebarViewRef = React.useRef(sidebarView);
@@ -1433,26 +1444,50 @@ export default function App() {
     }
   }, [applyRoomSnapshot]);
 
-  const ensureCollabSocket = React.useCallback((onOpenAction?: (ws: WebSocket) => void) => {
+  const ensureCollabSocket = React.useCallback((onOpenAction?: (ws: WebSocket) => void, serverOverride?: string) => {
     intentionalCloseRef.current = false;
     if (reconnectTimerRef.current) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    const desiredServer = serverOverride !== undefined
+      ? (serverOverride ? normalizeCollabWsUrl(serverOverride) : '')
+      : activeCollabServerRef.current;
+    const targetWsUrl = desiredServer || (
+      typeof window !== 'undefined'
+        ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/collab`
+        : getCollabWsUrl('')
+    );
+    activeCollabServerRef.current = desiredServer;
+    setActiveCollabServer(desiredServer);
+
     const existing = collabWsRef.current;
-    if (existing && existing.readyState === WebSocket.OPEN) {
-      onOpenAction?.(existing);
-      return;
+    if (existing && collabWsUrlRef.current === targetWsUrl) {
+      if (existing.readyState === WebSocket.OPEN) {
+        onOpenAction?.(existing);
+        return;
+      }
+      if (existing.readyState === WebSocket.CONNECTING) {
+        if (onOpenAction) existing.addEventListener('open', () => onOpenAction(existing), { once: true });
+        return;
+      }
+    } else if (existing) {
+      collabWsRef.current = null;
+      collabWsUrlRef.current = '';
+      try {
+        existing.close();
+      } catch {
+        // ignore
+      }
     }
-    if (existing && existing.readyState === WebSocket.CONNECTING) {
-      if (onOpenAction) existing.addEventListener('open', () => onOpenAction(existing), { once: true });
-      return;
-    }
+
     setCollabConn(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
-    const ws = new WebSocket(getCollabWsUrl());
+    const ws = new WebSocket(targetWsUrl);
     collabWsRef.current = ws;
+    collabWsUrlRef.current = targetWsUrl;
 
     ws.onopen = () => {
+      if (collabWsRef.current !== ws) return;
       reconnectAttemptRef.current = 0;
       setCollabConn('connected');
       if (onOpenAction) {
@@ -1473,11 +1508,14 @@ export default function App() {
     };
 
     ws.onmessage = (ev) => {
+      if (collabWsRef.current !== ws) return;
       if (typeof ev.data === 'string') handleCollabMessage(ev.data);
     };
 
     ws.onclose = () => {
-      if (collabWsRef.current === ws) collabWsRef.current = null;
+      if (collabWsRef.current !== ws) return;
+      collabWsRef.current = null;
+      collabWsUrlRef.current = '';
       if (intentionalCloseRef.current || !lastRoomCodeRef.current) {
         setCollabConn('idle');
         return;
@@ -1491,9 +1529,27 @@ export default function App() {
     };
 
     ws.onerror = () => {
+      if (collabWsRef.current !== ws) return;
       setCollabError('WebSocket connection error — retrying...');
     };
   }, [handleCollabMessage, collabClientKey]);
+
+  const handleChangeCollabServerUrl = React.useCallback((raw: string) => {
+    const saved = saveCollabServerUrl(raw);
+    setCollabServerUrl(saved);
+    collabServerUrlRef.current = saved;
+    if (!collabRoomRef.current) {
+      activeCollabServerRef.current = saved;
+      setActiveCollabServer(saved);
+      if (collabWsRef.current) {
+        intentionalCloseRef.current = true;
+        collabWsRef.current.close();
+        collabWsRef.current = null;
+        collabWsUrlRef.current = '';
+        setCollabConn('idle');
+      }
+    }
+  }, []);
 
   React.useEffect(() => {
     return () => {
@@ -1527,14 +1583,15 @@ export default function App() {
           files: syncedFiles,
         })
       );
-    });
+    }, collabServerUrlRef.current);
   }, [activeWs, activeTab, ensureCollabSocket, collabClientKey]);
 
-  const handleJoinSession = React.useCallback((code: string, password?: string, inviteToken?: string) => {
+  const handleJoinSession = React.useCallback((code: string, password?: string, inviteToken?: string, serverOverride?: string) => {
     const clean = code.trim().toUpperCase();
     if (!clean) return;
     setCollabError(null);
     setKnockingState(null);
+    const targetServer = serverOverride !== undefined ? serverOverride : collabServerUrlRef.current;
     ensureCollabSocket((ws) => {
       ws.send(
         JSON.stringify({
@@ -1548,7 +1605,7 @@ export default function App() {
           ...(inviteToken ? { inviteToken } : {}),
         })
       );
-    });
+    }, targetServer);
   }, [ensureCollabSocket, collabClientKey]);
 
   const handleReopenSession = React.useCallback((code: string) => {
@@ -1566,7 +1623,7 @@ export default function App() {
           cursorStyle: cursorPrefsRef.current.style,
         })
       );
-    });
+    }, '');
   }, [ensureCollabSocket, collabClientKey]);
 
   const handleLeaveSession = React.useCallback(() => {
@@ -1580,6 +1637,9 @@ export default function App() {
     lastRoomCodeRef.current = null;
     collabWsRef.current?.close();
     collabWsRef.current = null;
+    collabWsUrlRef.current = '';
+    activeCollabServerRef.current = collabServerUrlRef.current;
+    setActiveCollabServer(collabServerUrlRef.current);
     setCollabConn('idle');
   }, [sendCollab]);
 
@@ -1594,17 +1654,21 @@ export default function App() {
     lastRoomCodeRef.current = null;
     collabWsRef.current?.close();
     collabWsRef.current = null;
+    collabWsUrlRef.current = '';
+    activeCollabServerRef.current = collabServerUrlRef.current;
+    setActiveCollabServer(collabServerUrlRef.current);
     setCollabConn('idle');
   }, [sendCollab]);
 
-  // Auto-join collaboration room if URL includes ?collab=CODE (preserving invite token if present)
+  // Auto-join collaboration room if URL includes ?collab=CODE (preserving invite token & relay server if present)
   React.useEffect(() => {
     const urlCode = getUrlCollabCode();
     const urlToken = getUrlCollabToken();
+    const urlServer = getUrlCollabServer();
     if (urlCode) {
       setSidebarView('collab');
       setSidebarOpen(true);
-      handleJoinSession(urlCode, undefined, urlToken || undefined);
+      handleJoinSession(urlCode, undefined, urlToken || undefined, urlServer || undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -3068,6 +3132,8 @@ export default function App() {
                 workspaceFiles={(activeWs?.files || []).filter((f) => !f.binaryBase64).map((f) => f.path)}
                 onHostSession={handleHostSession}
                 onJoinSession={handleJoinSession}
+                collabServerUrl={collabRoom ? activeCollabServer : collabServerUrl}
+                onChangeCollabServerUrl={handleChangeCollabServerUrl}
                 onLeaveSession={handleLeaveSession}
                 onEndSession={handleEndSession}
                 onWatchMember={(id) => {
@@ -3167,6 +3233,9 @@ export default function App() {
                   intentionalCloseRef.current = true;
                   collabWsRef.current?.close();
                   collabWsRef.current = null;
+                  collabWsUrlRef.current = '';
+                  activeCollabServerRef.current = collabServerUrlRef.current;
+                  setActiveCollabServer(collabServerUrlRef.current);
                   setCollabConn('idle');
                 }}
                 onApproveKnock={(knockId) => sendCollab({ type: 'knock:approve', knockId })}

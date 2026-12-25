@@ -12,6 +12,7 @@ import {
   FileDiff,
   FilePlus,
   FolderLock,
+  Globe,
   History,
   Lock,
   LogOut,
@@ -53,11 +54,14 @@ import {
   buildCollabInviteUrl,
   buildHexGradientPair,
   extractFoldersFromPaths,
+  extractInviteServer,
   extractInviteToken,
   extractRoomCode,
   formatElapsed,
+  getCollabServerDisplayHost,
   getCursorContrastText,
   isValidHexColor,
+  normalizeCollabWsUrl,
 } from '../lib/collab';
 
 interface CollabSidebarProps {
@@ -80,7 +84,9 @@ interface CollabSidebarProps {
   lockedFiles: Record<string, string | null>;
   workspaceFiles: string[];
   onHostSession: (defaultRole: 'editor' | 'viewer') => void;
-  onJoinSession: (code: string, password?: string, inviteToken?: string) => void;
+  onJoinSession: (code: string, password?: string, inviteToken?: string, serverUrl?: string) => void;
+  collabServerUrl: string;
+  onChangeCollabServerUrl: (raw: string) => void;
   onLeaveSession: () => void;
   onEndSession: () => void;
   onWatchMember: (memberId: string | null) => void;
@@ -166,6 +172,8 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
   workspaceFiles,
   onHostSession,
   onJoinSession,
+  collabServerUrl,
+  onChangeCollabServerUrl,
   onLeaveSession,
   onEndSession,
   onWatchMember,
@@ -211,6 +219,9 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
 }) => {
   const [joinInput, setJoinInput] = React.useState('');
   const [joinPassword, setJoinPassword] = React.useState('');
+  const [serverDraft, setServerDraft] = React.useState(collabServerUrl);
+  const [serverError, setServerError] = React.useState<string | null>(null);
+  const [serverSaved, setServerSaved] = React.useState(false);
   const [roomPasswordDraft, setRoomPasswordDraft] = React.useState('');
   const [confirmReopenCode, setConfirmReopenCode] = React.useState<string | null>(null);
   const [restoreFilePick, setRestoreFilePick] = React.useState<Record<string, string>>({});
@@ -300,6 +311,11 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
   }, [cursorPrefs.color]);
 
   React.useEffect(() => {
+    setServerDraft(collabServerUrl);
+    setServerError(null);
+  }, [collabServerUrl]);
+
+  React.useEffect(() => {
     if (innerTab === 'chat') {
       onClearUnreadChat();
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -354,8 +370,30 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
     const code = extractRoomCode(joinInput);
     if (!code) return;
     const token = extractInviteToken(joinInput);
+    const server = extractInviteServer(joinInput);
     onClearError();
-    onJoinSession(code, joinPassword.trim() || undefined, token || undefined);
+    onJoinSession(code, joinPassword.trim() || undefined, token || undefined, server || undefined);
+  };
+
+  const handleSaveServer = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = serverDraft.trim();
+    if (!trimmed) {
+      setServerError(null);
+      onChangeCollabServerUrl('');
+      setServerSaved(true);
+      window.setTimeout(() => setServerSaved(false), 1500);
+      return;
+    }
+    const normalized = normalizeCollabWsUrl(trimmed);
+    if (!normalized) {
+      setServerError('Enter a valid https:// or wss:// Helium server URL.');
+      return;
+    }
+    setServerError(null);
+    onChangeCollabServerUrl(normalized);
+    setServerSaved(true);
+    window.setTimeout(() => setServerSaved(false), 1500);
   };
 
   const saveName = () => {
@@ -794,6 +832,62 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
           )}
 
           <div className="border-t border-[#2B2B2B] pt-3">
+            <form onSubmit={handleSaveServer} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#BBBBBB]">
+                  <Globe className="w-3.5 h-3.5 text-[#3794FF]" />
+                  COLLAB SERVER
+                </span>
+                <span
+                  className={`text-[10px] truncate max-w-[130px] ${
+                    collabServerUrl ? 'text-[#89D185]' : 'text-[#8A8A8A]'
+                  }`}
+                  title={collabServerUrl || 'Using local Helium server'}
+                >
+                  {collabServerUrl ? getCollabServerDisplayHost(collabServerUrl) : 'Local'}
+                </span>
+              </div>
+              <input
+                type="text"
+                value={serverDraft}
+                onChange={(e) => {
+                  setServerDraft(e.target.value);
+                  if (serverError) setServerError(null);
+                }}
+                placeholder="https://your-helium-server.com"
+                className="w-full px-2.5 py-1.5 bg-[#313131] border border-[#3C3C3C] focus:border-[#0078D4] outline-none text-[11px] font-mono text-white"
+              />
+              {serverError && (
+                <div className="text-[10px] text-[#F48771]">{serverError}</div>
+              )}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="submit"
+                  className="flex-1 py-1 px-2 bg-[#313131] hover:bg-[#3E3E42] text-[#CCCCCC] hover:text-white text-[11px] cursor-pointer"
+                >
+                  {serverSaved ? 'Saved' : 'Save Server'}
+                </button>
+                {collabServerUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setServerDraft('');
+                      setServerError(null);
+                      onChangeCollabServerUrl('');
+                    }}
+                    className="py-1 px-2 bg-[#252526] hover:bg-[#3E3E42] border border-[#3C3C3C] text-[#9D9D9D] hover:text-white text-[11px] cursor-pointer"
+                  >
+                    Use Local
+                  </button>
+                )}
+              </div>
+              <p className="text-[10px] text-[#8A8A8A] leading-relaxed">
+                Point to any hosted Helium server to collaborate across countries. Invite links include the relay automatically.
+              </p>
+            </form>
+          </div>
+
+          <div className="border-t border-[#2B2B2B] pt-3">
             {renderCursorCustomizer()}
           </div>
 
@@ -849,7 +943,7 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                           type="button"
                           onClick={() =>
                             hr.active
-                              ? onJoinSession(hr.code)
+                              ? onJoinSession(hr.code, undefined, undefined, '')
                               : setConfirmReopenCode(hr.code)
                           }
                           className="flex-1 py-0.5 bg-[#0078D4] hover:bg-[#1F8AD2] text-white cursor-pointer"
@@ -901,7 +995,7 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => copy('link', buildCollabInviteUrl(room.code, room.settings.inviteToken))}
+                  onClick={() => copy('link', buildCollabInviteUrl(room.code, room.settings.inviteToken, collabServerUrl))}
                   title="Copy invite link"
                   className="px-2 py-1 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-[11px] font-medium cursor-pointer"
                 >
@@ -915,6 +1009,12 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                 {selfMember?.editBanned && <span className="ml-1.5 text-[#F48771]">· edit-banned</span>}
               </span>
               <span className="shrink-0 capitalize">{selfMember?.role || 'viewer'}</span>
+            </div>
+            <div className="flex items-center gap-1 text-[10px] text-[#8A8A8A]">
+              <Globe className={`w-3 h-3 shrink-0 ${collabServerUrl ? 'text-[#89D185]' : 'text-[#6E7681]'}`} />
+              <span className="truncate" title={collabServerUrl || 'Connected via local Helium server'}>
+                {collabServerUrl ? `Relay: ${getCollabServerDisplayHost(collabServerUrl)}` : 'Local server'}
+              </span>
             </div>
             <div className="flex items-center gap-1.5">
               {isHost && (

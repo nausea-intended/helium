@@ -615,14 +615,86 @@ export function extractRoomCode(input: string): string {
   return trimmed.toUpperCase();
 }
 
-export function buildCollabInviteUrl(code: string, inviteToken?: string): string {
-  if (typeof window === 'undefined') {
-    return `?collab=${encodeURIComponent(code)}${inviteToken ? `&token=${encodeURIComponent(inviteToken)}` : ''}`;
+const COLLAB_SERVER_KEY = 'helium:collab-server-url';
+
+export function normalizeCollabWsUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const withProto = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    let wsProto: string;
+    if (parsed.protocol === 'https:' || parsed.protocol === 'wss:') wsProto = 'wss:';
+    else if (parsed.protocol === 'http:' || parsed.protocol === 'ws:') wsProto = 'ws:';
+    else return '';
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    const wsPath = cleanPath.endsWith('/ws/collab')
+      ? cleanPath
+      : `${cleanPath || ''}/ws/collab`;
+    return `${wsProto}//${parsed.host}${wsPath}`;
+  } catch {
+    return '';
   }
-  const url = new URL(window.location.href);
+}
+
+export function loadCollabServerUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const saved = window.localStorage.getItem(COLLAB_SERVER_KEY) || '';
+    return saved ? normalizeCollabWsUrl(saved) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveCollabServerUrl(raw: string): string {
+  const normalized = raw.trim() ? normalizeCollabWsUrl(raw) : '';
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) window.localStorage.setItem(COLLAB_SERVER_KEY, normalized);
+      else window.localStorage.removeItem(COLLAB_SERVER_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalized;
+}
+
+export function getCollabServerDisplayHost(wsUrl: string): string {
+  if (!wsUrl) return 'This server (local)';
+  try {
+    return new URL(wsUrl).host;
+  } catch {
+    return wsUrl;
+  }
+}
+
+export function buildCollabInviteUrl(code: string, inviteToken?: string, serverWsUrl?: string): string {
+  const cleanServer = serverWsUrl ? normalizeCollabWsUrl(serverWsUrl) : '';
+  if (typeof window === 'undefined') {
+    const qs = new URLSearchParams({ collab: code });
+    if (inviteToken) qs.set('token', inviteToken);
+    if (cleanServer) qs.set('server', cleanServer);
+    return `?${qs.toString()}`;
+  }
+  // If using a remote relay server, build the invite link on that server's HTTPS origin
+  // so anyone in another country can open it in the browser OR paste it into Helium desktop.
+  let baseHref = window.location.href;
+  if (cleanServer) {
+    try {
+      const wsParsed = new URL(cleanServer);
+      const httpProto = wsParsed.protocol === 'wss:' ? 'https:' : 'http:';
+      baseHref = `${httpProto}//${wsParsed.host}/`;
+    } catch {
+      // fallback to current href
+    }
+  }
+  const url = new URL(baseHref);
   url.searchParams.set('collab', code);
   if (inviteToken) url.searchParams.set('token', inviteToken);
   else url.searchParams.delete('token');
+  if (cleanServer) url.searchParams.set('server', cleanServer);
+  else url.searchParams.delete('server');
   return url.toString();
 }
 
@@ -640,7 +712,29 @@ export function extractInviteToken(input: string): string {
   return '';
 }
 
-export function getCollabWsUrl(): string {
+export function extractInviteServer(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const url = new URL(trimmed);
+      const explicit = url.searchParams.get('server')?.trim();
+      if (explicit) return normalizeCollabWsUrl(explicit);
+      // If pasted invite URL points at a different host than the current window,
+      // connect directly to that host's /ws/collab endpoint automatically.
+      if (typeof window !== 'undefined' && url.host !== window.location.host) {
+        return normalizeCollabWsUrl(url.origin);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+export function getCollabWsUrl(overrideServerUrl?: string): string {
+  const candidate = overrideServerUrl ? normalizeCollabWsUrl(overrideServerUrl) : loadCollabServerUrl();
+  if (candidate) return candidate;
   if (typeof window === 'undefined') return 'ws://127.0.0.1:3000/ws/collab';
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws/collab`;
@@ -656,6 +750,12 @@ export function getUrlCollabCode(): string | null {
   if (typeof window === 'undefined') return null;
   const raw = new URLSearchParams(window.location.search).get('collab');
   return raw && raw.trim() ? raw.trim().toUpperCase() : null;
+}
+
+export function getUrlCollabServer(): string {
+  if (typeof window === 'undefined') return '';
+  const raw = new URLSearchParams(window.location.search).get('server');
+  return raw ? normalizeCollabWsUrl(raw) : '';
 }
 
 export function getUrlCollabToken(): string | null {
