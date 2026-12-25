@@ -21,6 +21,7 @@ if (-not (Test-Path $PayloadPath)) {
 $keyArt = Join-Path $scriptDir 'keyart.png'
 $logo = Join-Path $scriptDir 'logo.png'
 $icon = Join-Path $scriptDir '..\build\icon.ico'
+$appIconPng = Join-Path $scriptDir '..\build\icon.png'
 $manifest = Join-Path $scriptDir 'app.manifest'
 $source = Join-Path $scriptDir 'HeliumSetup.cs'
 
@@ -66,6 +67,7 @@ try {
     '/reference:System.Drawing.dll',
     "/resource:$keyArt,keyart.png",
     "/resource:$logo,logo.png",
+    "/resource:$appIconPng,appicon.png",
     "/resource:$PayloadPath,HeliumPayload.exe",
     $source,
     $asmInfoPath

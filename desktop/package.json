@@ -16,6 +16,7 @@
   },
   "scripts": {
     "start": "electron .",
+    "prepare-assets": "node scripts/prepare-build-assets.mjs",
     "dist": "electron-builder --publish never",
     "release": "electron-builder --publish always"
   },
@@ -24,7 +25,8 @@
   },
   "devDependencies": {
     "electron": "^35.0.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "sharp": "^0.34.1"
   },
   "build": {
     "appId": "com.nauseaintended.helium",

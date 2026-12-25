@@ -65,13 +65,15 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
+          npm install --no-audit --no-fund
+          node scripts/prepare-build-assets.mjs
           ls -lh build/
           test -f build/icon.ico
           test -f build/icon.png
+          test -f build/splash-keyart.png
           test -f build/installerSidebar.bmp
           test -f build/installerHeader.bmp
           test -f build/installer.nsh
-          npm install --no-audit --no-fund
           npx electron-builder --publish never
 
       - name: Build flagship frameless Windows setup launcher

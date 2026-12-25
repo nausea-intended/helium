@@ -57,6 +57,12 @@ namespace HeliumSetup
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
 
+            BitmapImage windowIcon = LoadEmbeddedImage("appicon.png");
+            if (windowIcon != null)
+            {
+                Icon = windowIcon;
+            }
+
             BuildUi();
 
             MouseLeftButtonDown += OnWindowDrag;
