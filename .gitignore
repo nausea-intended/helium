@@ -1,0 +1,18 @@
+node_modules/
+desktop/node_modules/
+build/
+dist/
+dist-server/
+desktop/dist/
+desktop/out/
+desktop/resources/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Local Helium state, extension secrets, unpacked extensions, and user workspaces
+.helium/
+workspaces/
+public/assets/aistudio/

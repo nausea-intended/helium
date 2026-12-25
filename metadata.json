@@ -1,0 +1,6 @@
+{
+  "name": "Helium — Cyrin OS Editor",
+  "description": "A fast, VS Code-style IDE, binary packer, VM runner, image converter, and SDK workbench for building Cyrin OS apps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

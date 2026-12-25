@@ -1,0 +1,100 @@
+{
+  "name": "helium-desktop",
+  "productName": "Helium",
+  "private": true,
+  "version": "1.0.0",
+  "author": {
+    "name": "nausa-intended",
+    "email": "noreply@github.com"
+  },
+  "homepage": "https://github.com/nausa-intended/helium",
+  "description": "Standalone desktop app for Helium with bundled server, Discord Rich Presence, and GitHub Releases auto-updater",
+  "main": "main.cjs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nausa-intended/helium.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "release": "electron-builder --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.nausaintended.helium",
+    "productName": "Helium",
+    "artifactName": "Helium-${version}-${os}-${arch}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "nausa-intended",
+        "repo": "helium",
+        "releaseType": "release"
+      }
+    ],
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "package.json",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/dist",
+        "to": "dist"
+      },
+      {
+        "from": "resources/dist-server",
+        "to": "dist-server"
+      },
+      {
+        "from": "resources/scripts",
+        "to": "scripts"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Helium",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Development",
+      "maintainer": "nausa-intended",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    }
+  }
+}
