@@ -65,8 +65,24 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
+          ls -lh build/
+          test -f build/icon.ico
+          test -f build/icon.png
+          test -f build/installerSidebar.bmp
+          test -f build/installerHeader.bmp
+          test -f build/installer.nsh
           npm install --no-audit --no-fund
           npx electron-builder --publish never
+
+      - name: Build flagship frameless Windows setup launcher
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $pkg = Get-Content desktop/package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $payload = "desktop/dist/Helium-$ver-win-x64.exe"
+          $outExe = "desktop/dist/Helium-Setup-$ver-win-x64.exe"
+          & desktop/installer/build-setup.ps1 -Version $ver -PayloadPath $payload -OutputPath $outExe
 
       - name: Upload built installers & update manifests
         uses: actions/upload-artifact@v4

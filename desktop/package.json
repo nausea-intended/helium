@@ -41,8 +41,12 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "splash.html",
+      "splash-preload.cjs",
       "package.json",
-      "build/icon.png"
+      "build/icon.png",
+      "build/icon.ico",
+      "build/splash-keyart.png"
     ],
     "extraResources": [
       {
@@ -59,7 +63,7 @@
       }
     ],
     "win": {
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -76,7 +80,14 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Helium",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/installerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
+      "include": "build/installer.nsh"
     },
     "mac": {
       "icon": "build/icon.png",

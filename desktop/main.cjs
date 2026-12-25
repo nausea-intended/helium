@@ -354,13 +354,76 @@ function startDiscordBridge(heliumUrl) {
   });
 }
 
+let splashWindow = null;
+
+function createSplashWindow() {
+  const icoPath = path.join(__dirname, 'build', 'icon.ico');
+  const pngPath = path.join(__dirname, 'build', 'icon.png');
+  const iconCandidate = process.platform === 'win32' && fs.existsSync(icoPath) ? icoPath : pngPath;
+  const splashFile = path.join(__dirname, 'splash.html');
+  if (!fs.existsSync(splashFile)) return null;
+
+  splashWindow = new BrowserWindow({
+    width: 832,
+    height: 492,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    movable: true,
+    center: true,
+    show: false,
+    title: 'Helium',
+    backgroundColor: '#00000000',
+    icon: fs.existsSync(iconCandidate) ? iconCandidate : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'splash-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  splashWindow.loadFile(splashFile);
+  splashWindow.once('ready-to-show', () => {
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.show();
+      updateSplashStatus(18, 'Starting Helium runtime\u2026');
+    }
+  });
+  splashWindow.on('closed', () => {
+    splashWindow = null;
+  });
+  return splashWindow;
+}
+
+function updateSplashStatus(percent, status) {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.webContents.send('helium:splash-status', {
+      version: app.getVersion(),
+      percent,
+      status,
+    });
+  }
+}
+
+function closeSplashWindow() {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.close();
+  }
+  splashWindow = null;
+}
+
 function createWindow(heliumUrl) {
-  const iconCandidate = path.join(__dirname, 'build', 'icon.png');
+  const icoPath = path.join(__dirname, 'build', 'icon.ico');
+  const pngPath = path.join(__dirname, 'build', 'icon.png');
+  const iconCandidate = process.platform === 'win32' && fs.existsSync(icoPath) ? icoPath : pngPath;
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 880,
     minWidth: 960,
     minHeight: 600,
+    show: !splashWindow,
     backgroundColor: '#181818',
     title: 'Helium',
     autoHideMenuBar: true,
@@ -381,11 +444,24 @@ function createWindow(heliumUrl) {
     return { action: 'allow' };
   });
 
+  const revealMain = () => {
+    updateSplashStatus(100, 'Ready');
+    setTimeout(() => {
+      closeSplashWindow();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (!mainWindow.isVisible()) mainWindow.show();
+        mainWindow.focus();
+      }
+    }, 320);
+  };
+
   mainWindow.loadURL(heliumUrl);
   mainWindow.webContents.on('did-finish-load', () => {
+    updateSplashStatus(90, 'Loading editor interface\u2026');
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('helium:update-state', updateState);
     }
+    revealMain();
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -396,14 +472,18 @@ app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;
   setupAutoUpdaterEvents();
   registerIpcHandlers();
+  createSplashWindow();
   try {
+    updateSplashStatus(36, 'Booting local workspace server\u2026');
     const heliumUrl = await ensureServerRunning();
+    updateSplashStatus(68, 'Connecting workbench services\u2026');
     startDiscordBridge(heliumUrl);
     createWindow(heliumUrl);
     if (autoUpdater && app.isPackaged) {
       autoUpdater.checkForUpdates().catch(() => {});
     }
   } catch (err) {
+    closeSplashWindow();
     dialog.showErrorBox(
       'Helium Failed to Start',
       err instanceof Error ? err.message : 'Unable to start the local Helium server.'

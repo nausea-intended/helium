@@ -46,7 +46,7 @@ export const DEFAULT_SETTINGS: HeliumSettings = {
   renderWhitespace: 'none',
   scrollBeyondLastLine: true,
   bracketPairColorization: true,
-  showWelcomeOnStartup: false,
+  showWelcomeOnStartup: true,
   showBreadcrumbs: true,
   showStatusBar: true,
   activityBarPosition: 'left',

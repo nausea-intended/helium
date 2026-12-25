@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Helium</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        user-select: none;
+        -webkit-app-region: drag;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      .wrap {
+        width: 100%;
+        height: 100%;
+        padding: 36px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: transparent;
+      }
+      .card {
+        width: 760px;
+        height: 420px;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #0d1017;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        display: grid;
+        grid-template-columns: 300px minmax(0, 1fr);
+        box-shadow:
+          0 28px 66px rgba(0, 0, 0, 0.74),
+          0 8px 22px rgba(0, 0, 0, 0.5);
+        animation: cardEnter 240ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      @keyframes cardEnter {
+        from { opacity: 0; transform: scale(0.975); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      .art {
+        position: relative;
+        height: 100%;
+        overflow: hidden;
+        background: #070d18;
+      }
+      .art img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .art::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, rgba(13, 16, 23, 0) 72%, rgba(13, 16, 23, 0.92) 97%, #0d1017 100%);
+        pointer-events: none;
+      }
+      .panel {
+        min-width: 0;
+        padding: 34px 38px 30px 32px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        background: radial-gradient(circle at 100% 0%, rgba(45, 140, 255, 0.07), transparent 55%), #0d1017;
+      }
+      .top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .brand-label {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #8c98ac;
+        letter-spacing: -0.01em;
+      }
+      .ver-text {
+        font-family: 'Consolas', ui-monospace, monospace;
+        font-size: 11px;
+        color: #5c677a;
+        font-variant-numeric: tabular-nums;
+      }
+      .hero {
+        margin-top: -4px;
+      }
+      .title {
+        margin: 0;
+        font-size: 42px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        line-height: 1.04;
+        color: #ffffff;
+      }
+      .subtitle {
+        margin: 8px 0 0;
+        font-size: 13.5px;
+        font-weight: 400;
+        color: #8896ab;
+      }
+      .progress-section {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .status-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12px;
+      }
+      .status-text {
+        color: #c6d0df;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .status-pct {
+        font-family: 'Consolas', ui-monospace, monospace;
+        font-size: 11.5px;
+        color: #e2e8f0;
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+      .track {
+        position: relative;
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: #181f2d;
+        overflow: hidden;
+      }
+      .fill {
+        position: relative;
+        width: 14%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #1a6ce8 0%, #3da9ff 78%, #b8e2ff 100%);
+        transition: width 260ms cubic-bezier(0.16, 1, 0.3, 1);
+        overflow: hidden;
+      }
+      .fill::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 2px;
+        background: #eaf6ff;
+      }
+      .footer-note {
+        font-size: 10.5px;
+        color: #4f596c;
+        margin-top: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <div class="art">
+          <img src="build/splash-keyart.png" alt="Helium" />
+        </div>
+        <div class="panel">
+          <div class="top-row">
+            <div class="brand-lockup">
+              <svg width="22" height="22" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="hgrad" x1="12%" y1="20%" x2="88%" y2="80%">
+                    <stop offset="0%" stop-color="#3DA9FF" />
+                    <stop offset="48%" stop-color="#8EC7F5" />
+                    <stop offset="100%" stop-color="#C4CBD2" />
+                  </linearGradient>
+                </defs>
+                <path d="M15 16 C15 9.9 19.9 5 26 5 C32.1 5 37 9.9 37 16 V44 C28 48.2 20.5 53.5 15 60 V16 Z" fill="url(#hgrad)" />
+                <path d="M63 56 C72 51.8 79.5 46.5 85 40 V84 C85 90.1 80.1 95 74 95 C67.9 95 63 90.1 63 84 V56 Z" fill="url(#hgrad)" />
+                <path d="M15 84 C15 90.1 19.9 95 26 95 C32.1 95 37 90.1 37 84 V71.5 C37 64.5 41.2 59.8 48.5 56.5 L57.5 52.3 C74.5 44.5 85 35.8 85 21 V16 C85 9.9 80.1 5 74 5 C67.9 5 63 9.9 63 16 V24.5 C63 31.5 58.8 36.2 51.5 39.5 L42.5 43.7 C25.5 51.5 15 60.2 15 75 V84 Z" fill="url(#hgrad)" />
+              </svg>
+              <span class="brand-label">Helium</span>
+            </div>
+            <span class="ver-text" id="verBadge">v1.0.0</span>
+          </div>
+
+          <div class="hero">
+            <h1 class="title">Helium</h1>
+            <p class="subtitle">Collaborative Code Studio</p>
+          </div>
+
+          <div class="progress-section">
+            <div class="status-row">
+              <span class="status-text" id="statusText">Starting Helium runtime…</span>
+              <span class="status-pct" id="progressPct">14%</span>
+            </div>
+            <div class="track">
+              <div class="fill" id="progressFill"></div>
+            </div>
+            <div class="footer-note">&copy; 2026 nausea-intended</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const verBadge = document.getElementById('verBadge');
+      const fillEl = document.getElementById('progressFill');
+      const statusEl = document.getElementById('statusText');
+      const pctEl = document.getElementById('progressPct');
+
+      if (window.heliumSplash && typeof window.heliumSplash.onStatus === 'function') {
+        window.heliumSplash.onStatus((payload) => {
+          if (!payload) return;
+          if (payload.version) {
+            verBadge.textContent = 'v' + String(payload.version).replace(/^v/i, '');
+          }
+          if (typeof payload.percent === 'number') {
+            const p = Math.max(0, Math.min(100, Math.round(payload.percent)));
+            fillEl.style.width = p + '%';
+            pctEl.textContent = p + '%';
+          }
+          if (payload.status) {
+            statusEl.textContent = payload.status;
+          }
+        });
+      }
+    </script>
+  </body>
+</html>

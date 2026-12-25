@@ -128,7 +128,7 @@ import {
 } from './lib/cyrin/formats';
 import { buildErfFromJson, parseErf, runErfInVm, VmRunResult } from './lib/cyrin/erf';
 import { buildIrfFromManifest, parseIrf } from './lib/cyrin/irf';
-import { TemplateId, createWorkspaceFromTemplate } from './lib/cyrin/templates';
+import { APP_TEMPLATES, TemplateId, createWorkspaceFromTemplate } from './lib/cyrin/templates';
 import {
   ProjectWorkspace,
   WorkspaceFile,
@@ -1834,6 +1834,38 @@ export default function App() {
     [activeWs]
   );
 
+  const handleCreateBlankWorkspace = React.useCallback(
+    (customName?: string) => {
+      const idx = workspaces.length + 1;
+      const base = (customName || `project-${idx}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || `project-${idx}`;
+      const ws: ProjectWorkspace = {
+        id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: base,
+        template: 'custom',
+        files: [],
+        lastOpened: Date.now(),
+      };
+      setWorkspaces((prev) => [ws, ...prev]);
+      setActiveWsId(ws.id);
+      setSidebarView('explorer');
+      setSidebarOpen(true);
+      setDiagnostics([]);
+      setVmResult(null);
+      setArtifacts({});
+      setSplitPath(null);
+      setOpenTabs([]);
+      setActiveTab('');
+      setNewEntryMode('file');
+      setNewEntryName('');
+      appendLog('ok', `Created blank project "${ws.name}".`);
+    },
+    [workspaces.length, appendLog]
+  );
+
   const handleCreateFromTemplate = React.useCallback(
     (template: TemplateId, customName?: string) => {
       const ws = createWorkspaceFromTemplate(template, customName);
@@ -2549,9 +2581,11 @@ export default function App() {
       }));
     }
     const items: PaletteItem[] = [
-      { id: 'new-basic', label: 'Helium: New App (Basic)', action: () => handleCreateFromTemplate('basic') },
-      { id: 'new-canvas', label: 'Helium: New App (Canvas)', action: () => handleCreateFromTemplate('canvas') },
-      { id: 'new-browser', label: 'Helium: New App (Browser)', action: () => handleCreateFromTemplate('browser') },
+      { id: 'new-project', label: 'Helium: New Blank Project', action: () => handleCreateBlankWorkspace() },
+      { id: 'welcome', label: 'Helium: Open Welcome & Setup', action: () => openSpecialTab('home') },
+      { id: 'new-basic', label: 'Cyrin SDK: New Basic App', action: () => handleCreateFromTemplate('basic') },
+      { id: 'new-canvas', label: 'Cyrin SDK: New Canvas App', action: () => handleCreateFromTemplate('canvas') },
+      { id: 'new-browser', label: 'Cyrin SDK: New Browser App', action: () => handleCreateFromTemplate('browser') },
       { id: 'split', label: 'View: Split Editor Right', hint: keybindings['editor.split'], action: () => { if (activeTab && !isSpecialTab(activeTab)) setSplitPath(activeTab); } },
       { id: 'theme-cycle', label: 'Preferences: Cycle Color Theme', hint: keybindings['theme.cycle'], action: cycleTheme },
       ...BUILT_IN_THEMES.map((t) => ({
@@ -2669,13 +2703,14 @@ export default function App() {
 
   const menus: Record<string, Array<{ label: string; hint?: string; action: () => void }>> = {
     File: [
-      { label: 'New Basic App', action: () => handleCreateFromTemplate('basic') },
-      { label: 'New Canvas App', action: () => handleCreateFromTemplate('canvas') },
-      { label: 'New Browser App', action: () => handleCreateFromTemplate('browser') },
+      { label: 'New Blank Project', action: () => handleCreateBlankWorkspace() },
       { label: 'Import Files...', action: () => importInputRef.current?.click() },
       { label: 'Save', hint: keybindings['file.save'], action: () => handleSaveFile() },
       { label: 'Save All', hint: keybindings['file.saveAll'], action: handleSaveAll },
       { label: 'Export Workspace .zip', action: handleExportProjectZip },
+      { label: 'Cyrin SDK: New Basic App', action: () => handleCreateFromTemplate('basic') },
+      { label: 'Cyrin SDK: New Canvas App', action: () => handleCreateFromTemplate('canvas') },
+      { label: 'Cyrin SDK: New Browser App', action: () => handleCreateFromTemplate('browser') },
     ],
     Edit: [
       { label: 'Find', hint: 'Ctrl+F', action: () => setFindToken({ mode: 'find', token: Date.now() }) },
@@ -3052,13 +3087,34 @@ export default function App() {
                 <div className="flex-1 overflow-y-auto">
                   {!activeWs ? (
                     <div className="p-4 text-xs text-[#9D9D9D] space-y-2.5">
-                      <p>No workspace open yet.</p>
-                      <button type="button" onClick={() => handleCreateFromTemplate('basic')} className="w-full py-1.5 px-3 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-xs font-medium cursor-pointer">
-                        New App
+                      <p>No project open yet.</p>
+                      <button type="button" onClick={() => handleCreateBlankWorkspace()} className="w-full py-1.5 px-3 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-xs font-medium cursor-pointer">
+                        New Project
                       </button>
                       <button type="button" onClick={() => importInputRef.current?.click()} className="w-full py-1.5 px-3 bg-[#313131] hover:bg-[#3E3E42] text-[#CCCCCC] text-xs cursor-pointer">
                         Import Files
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => openSpecialTab('home')}
+                        className="w-full py-1.5 px-3 bg-transparent hover:bg-[#2A2D2E] border border-[#2B2B2B] text-[#9D9D9D] hover:text-white text-xs cursor-pointer"
+                      >
+                        Welcome &amp; Setup
+                      </button>
+                      <p className="pt-2 border-t border-[#2B2B2B] text-[11px] text-[#7E8796] leading-relaxed">
+                        Looking for Cyrin OS starters?{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSidebarView('packages');
+                            setSidebarOpen(true);
+                          }}
+                          className="text-[#56A8FF] hover:underline cursor-pointer"
+                        >
+                          Open Packages &amp; SDK
+                        </button>
+                        .
+                      </p>
                     </div>
                   ) : (
                     <FileTree
@@ -3246,11 +3302,31 @@ export default function App() {
             )}
 
             {sidebarView === 'packages' && (
-              <div className="flex flex-col h-full">
-                <div className="px-4 h-[35px] flex items-center text-[11px] font-medium tracking-wide text-[#BBBBBB]">
+              <div className="flex flex-col h-full overflow-y-auto">
+                <div className="px-4 h-[35px] flex items-center text-[11px] font-medium tracking-wide text-[#BBBBBB] shrink-0">
                   PACKAGES &amp; SDK
                 </div>
-                <div className="p-3 space-y-2">
+                <div className="p-3 space-y-2 border-b border-[#2B2B2B]">
+                  <div className="text-[11px] text-[#9D9D9D] font-medium">CYRIN OS TEMPLATES</div>
+                  <p className="text-[11px] text-[#7E8796] leading-snug">
+                    Optional starter projects kept separate from your main workspace.
+                  </p>
+                  <div className="space-y-1.5 pt-1">
+                    {APP_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleCreateFromTemplate(tpl.id)}
+                        className="w-full p-2 text-left bg-[#222222] hover:bg-[#2A2D2E] border border-[#2B2B2B] cursor-pointer transition-colors"
+                      >
+                        <div className="text-xs font-medium text-[#E6E6E6]">{tpl.title} App</div>
+                        <div className="text-[10.5px] text-[#8A8A8A] mt-0.5 leading-snug">{tpl.tagline}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="p-3 space-y-2 border-b border-[#2B2B2B]">
+                  <div className="text-[11px] text-[#9D9D9D] font-medium">BUILD &amp; PACK</div>
                   <button type="button" onClick={runBuildErf} className="w-full py-1.5 px-3 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-xs font-medium cursor-pointer flex items-center justify-center gap-1.5">
                     <Hammer className="w-3.5 h-3.5" />
                     Build .erf
@@ -3263,8 +3339,24 @@ export default function App() {
                     <ShieldCheck className="w-3.5 h-3.5 text-[#3794FF]" />
                     Verify Artifacts
                   </button>
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openSpecialTab('sdk')}
+                      className="py-1 px-2 bg-[#252526] hover:bg-[#3E3E42] border border-[#3C3C3C] text-[11px] text-[#CCCCCC] cursor-pointer"
+                    >
+                      SDK Docs
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSpecialTab('inspector')}
+                      className="py-1 px-2 bg-[#252526] hover:bg-[#3E3E42] border border-[#3C3C3C] text-[11px] text-[#CCCCCC] cursor-pointer"
+                    >
+                      Inspector
+                    </button>
+                  </div>
                 </div>
-                <div className="px-3 pt-3 border-t border-[#2B2B2B] space-y-1.5 flex-1 overflow-y-auto">
+                <div className="px-3 pt-3 pb-3 space-y-1.5 flex-1">
                   <div className="text-[11px] text-[#9D9D9D] font-medium mb-1">BUILT BINARIES</div>
                   {inspectableArtifacts.length === 0 ? (
                     <p className="text-xs text-[#8A8A8A]">No binaries built yet.</p>
@@ -3522,15 +3614,26 @@ export default function App() {
                 <WelcomeView
                   workspaces={workspaces}
                   activeWorkspaceId={activeWs?.id ?? null}
-                  onCreateFromTemplate={handleCreateFromTemplate}
+                  onCreateBlankWorkspace={() => handleCreateBlankWorkspace()}
                   onOpenWorkspace={handleOpenWorkspace}
                   onDeleteWorkspace={handleDeleteWorkspace}
-                  onOpenImageStudio={() => openSpecialTab('images')}
-                  onOpenSdkDocs={() => openSpecialTab('sdk')}
-                  onOpenInspector={() => openSpecialTab('inspector')}
-                  onOpenExtensionKit={() => openSpecialTab('extension')}
-                  onOpenReleases={() => openSpecialTab('releases')}
                   onImportFiles={() => importInputRef.current?.click()}
+                  onOpenCollab={() => {
+                    setSidebarView('collab');
+                    setSidebarOpen(true);
+                  }}
+                  onOpenExtensions={() => {
+                    setSidebarView('extensions');
+                    setSidebarOpen(true);
+                  }}
+                  onOpenMcp={() => openSpecialTab('mcp')}
+                  onOpenPackages={() => {
+                    setSidebarView('packages');
+                    setSidebarOpen(true);
+                  }}
+                  onOpenImageStudio={() => openSpecialTab('images')}
+                  onOpenReleases={() => openSpecialTab('releases')}
+                  onOpenSettings={() => openSpecialTab('settings')}
                 />
               ) : activeTab === SPECIAL_TABS.images ? (
                 <ImageStudio

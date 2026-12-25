@@ -1,6 +1,6 @@
 node_modules/
 desktop/node_modules/
-build/
+/build/
 dist/
 dist-server/
 desktop/dist/

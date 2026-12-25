@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Helium Desktop Splash &amp; Setup Preview</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 36px 24px 72px;
+        background: #0b0e14;
+        color: #e6e9ef;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        min-height: 100vh;
+      }
+      .wrap { max-width: 960px; margin: 0 auto; }
+      header {
+        margin-bottom: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; color: #fff; }
+      .sub { margin: 6px 0 0; color: #909cb0; font-size: 13.5px; }
+      .tabs {
+        display: inline-flex;
+        gap: 4px;
+        padding: 4px;
+        border-radius: 10px;
+        background: #141822;
+        border: 1px solid #262c3a;
+      }
+      .tab {
+        border: 0;
+        background: transparent;
+        color: #96a2b5;
+        font: 500 12.5px/1 'Plus Jakarta Sans', sans-serif;
+        padding: 9px 14px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: all 150ms ease;
+        white-space: nowrap;
+      }
+      .tab.active { background: #222938; color: #fff; }
+      .tab:hover:not(.active) { color: #dce2ec; }
+
+      /* Clean neutral desktop backdrop */
+      .desktop-stage {
+        position: relative;
+        min-height: 520px;
+        padding: 56px 24px;
+        border-radius: 16px;
+        border: 1px solid #212735;
+        background:
+          radial-gradient(circle at 75% 22%, rgba(61, 148, 255, 0.12), transparent 44%),
+          radial-gradient(circle at 20% 80%, rgba(40, 74, 150, 0.18), transparent 50%),
+          linear-gradient(145deg, #1b2232 0%, #101520 55%, #0c1018 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+      }
+
+      /* Floating Frameless Split-Canvas Card */
+      .card {
+        position: relative;
+        width: 760px;
+        max-width: 100%;
+        height: 420px;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #0d1017;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        display: grid;
+        grid-template-columns: 300px minmax(0, 1fr);
+        box-shadow:
+          0 28px 66px rgba(0, 0, 0, 0.74),
+          0 8px 22px rgba(0, 0, 0, 0.5);
+      }
+      .art {
+        position: relative;
+        height: 100%;
+        background: #070d18;
+        overflow: hidden;
+      }
+      .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .art::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, rgba(13, 16, 23, 0) 72%, rgba(13, 16, 23, 0.92) 97%, #0d1017 100%);
+        pointer-events: none;
+      }
+
+      .panel {
+        position: relative;
+        min-width: 0;
+        padding: 34px 38px 30px 32px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        background: radial-gradient(circle at 100% 0%, rgba(45, 140, 255, 0.07), transparent 55%), #0d1017;
+      }
+      .close-btn {
+        position: absolute;
+        top: 14px;
+        right: 14px;
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        border: 0;
+        background: transparent;
+        color: #7c889c;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .close-btn:hover { background: #1c222e; color: #fff; }
+      .top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .brand-lockup { display: flex; align-items: center; gap: 9px; }
+      .brand-label {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #8c98ac;
+        letter-spacing: -0.01em;
+      }
+      .ver-text {
+        font: 400 11px/1 'JetBrains Mono', monospace;
+        font-variant-numeric: tabular-nums;
+        color: #5c677a;
+      }
+
+      .view { display: none; flex-direction: column; justify-content: space-between; flex: 1; min-width: 0; }
+      .view.active { display: flex; }
+
+      .hero-title {
+        margin: 0;
+        font-size: 42px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        line-height: 1.04;
+        color: #ffffff;
+      }
+      .setup-title {
+        margin: 0;
+        font-size: 30px;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+        line-height: 1.1;
+        color: #ffffff;
+      }
+      .subtitle {
+        margin: 8px 0 0;
+        font-size: 13.5px;
+        color: #8896ab;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* Sleek Flagship 4px Progress Track (Splash & Setup Progress) */
+      .progress-section { display: flex; flex-direction: column; gap: 9px; }
+      .status-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12px;
+      }
+      .status-text {
+        color: #c6d0df;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .status-pct {
+        font: 500 11.5px/1 'JetBrains Mono', monospace;
+        font-variant-numeric: tabular-nums;
+        color: #e2e8f0;
+        flex-shrink: 0;
+      }
+      .track {
+        position: relative;
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: #181f2d;
+        overflow: hidden;
+      }
+      .fill {
+        position: relative;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #1a6ce8 0%, #3da9ff 78%, #b8e2ff 100%);
+        transition: width 260ms cubic-bezier(0.16, 1, 0.3, 1);
+        overflow: hidden;
+      }
+      .fill::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 2px;
+        background: #eaf6ff;
+      }
+      .fill.is-sweeping::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        width: 38%;
+        background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.32) 50%, transparent 100%);
+        animation: satinSweep 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      }
+      @keyframes satinSweep {
+        0% { transform: translateX(-120%); }
+        100% { transform: translateX(320%); }
+      }
+      .footer-note { font-size: 10.5px; color: #4f596c; margin-top: 2px; }
+
+      .loc-label { display: block; margin: 22px 0 7px; font-size: 11.5px; color: #8692a6; }
+      .path-row {
+        width: 100%;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 6px 5px 11px;
+        border-radius: 8px;
+        background: #141822;
+        border: 1px solid #262d3d;
+      }
+      .path-text {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font: 400 11.5px/1.4 'JetBrains Mono', monospace;
+        color: #e2e8f0;
+      }
+      .change-btn {
+        flex-shrink: 0;
+        border: 0;
+        background: #202735;
+        color: #dae0ea;
+        font: 500 11.5px/1 'Plus Jakarta Sans', sans-serif;
+        padding: 8px 13px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .change-btn:hover { background: #2d3648; }
+      .check-row { display: flex; align-items: center; gap: 8px; margin-top: 13px; font-size: 12px; color: #a4aec0; }
+      .primary-btn {
+        width: 100%;
+        height: 40px;
+        border: 0;
+        border-radius: 8px;
+        background: #1d7ff0;
+        color: #fff;
+        font: 600 13.5px/1 'Plus Jakarta Sans', sans-serif;
+        cursor: pointer;
+      }
+      .primary-btn:hover { background: #3692fa; }
+
+      /* Exact In-App Animated H-Forming Loader (from src/index.css) */
+      .app-loader-box {
+        display: none;
+        width: 760px;
+        max-width: 100%;
+        height: 420px;
+        border-radius: 12px;
+        border: 1px solid #2b2b2b;
+        background: #1f1f1f;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 28px 66px rgba(0, 0, 0, 0.72);
+      }
+      .app-loader-box.active { display: flex; }
+
+      @keyframes helium-part-left {
+        0% {
+          opacity: 0;
+          clip-path: inset(0 0 100% 0);
+          transform: translateY(-6px);
+        }
+        100% {
+          opacity: 1;
+          clip-path: inset(0 0 0 0);
+          transform: translateY(0);
+        }
+      }
+      @keyframes helium-part-ribbon {
+        0% {
+          opacity: 0;
+          clip-path: inset(0 100% 0 0);
+        }
+        100% {
+          opacity: 1;
+          clip-path: inset(0 0 0 0);
+        }
+      }
+      @keyframes helium-part-right {
+        0% {
+          opacity: 0;
+          clip-path: inset(100% 0 0 0);
+          transform: translateY(6px);
+        }
+        100% {
+          opacity: 1;
+          clip-path: inset(0 0 0 0);
+          transform: translateY(0);
+        }
+      }
+      @keyframes helium-logo-settle {
+        0% { transform: scale(0.92); }
+        72% { transform: scale(1.02); }
+        100% { transform: scale(1); }
+      }
+      .h-forming .animate-helium-part-left {
+        animation: helium-part-left 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .h-forming .animate-helium-part-ribbon {
+        animation: helium-part-ribbon 540ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .h-forming .animate-helium-part-right {
+        animation: helium-part-right 440ms 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .h-forming {
+        animation: helium-logo-settle 820ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+
+      .stage-footer {
+        margin-top: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12.5px;
+        color: #7d899d;
+      }
+      .replay-btn {
+        border: 1px solid #283142;
+        background: #141923;
+        color: #cbd5e1;
+        font: 500 12px/1 'Plus Jakarta Sans', sans-serif;
+        padding: 8px 13px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: all 140ms ease;
+      }
+      .replay-btn:hover { background: #1d2433; border-color: #39465e; color: #fff; }
+
+      @media (max-width: 720px) {
+        .card { grid-template-columns: 1fr; height: auto; }
+        .art { height: 220px; }
+        .art::after { background: linear-gradient(180deg, rgba(13,16,23,0) 70%, #0d1017 100%); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div>
+          <h1>Helium Desktop Splash &amp; Setup</h1>
+          <p class="sub">Frameless split-canvas floating cards and the in-app H-forming launch sequence.</p>
+        </div>
+        <div class="tabs">
+          <button class="tab active" data-tab="splash">Desktop Splash</button>
+          <button class="tab" data-tab="apploader">App H-Logo Loader</button>
+          <button class="tab" data-tab="setup">Windows Setup</button>
+          <button class="tab" data-tab="installing">Setup Progress</button>
+        </div>
+      </header>
+
+      <div class="desktop-stage">
+        <div class="card" id="floatingCard">
+          <div class="art">
+            <img src="/installer-preview/flagship-keyart.png" alt="Helium key art" />
+          </div>
+          <div class="panel">
+            <button class="close-btn" id="closeBtn" style="display:none;" title="Close">✕</button>
+
+            <div class="top-row" id="topRow">
+              <div class="brand-lockup">
+                <svg width="22" height="22" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="hgrad" x1="12%" y1="20%" x2="88%" y2="80%">
+                      <stop offset="0%" stop-color="#3DA9FF" />
+                      <stop offset="48%" stop-color="#8EC7F5" />
+                      <stop offset="100%" stop-color="#C4CBD2" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M15 16 C15 9.9 19.9 5 26 5 C32.1 5 37 9.9 37 16 V44 C28 48.2 20.5 53.5 15 60 V16 Z" fill="url(#hgrad)" />
+                  <path d="M63 56 C72 51.8 79.5 46.5 85 40 V84 C85 90.1 80.1 95 74 95 C67.9 95 63 90.1 63 84 V56 Z" fill="url(#hgrad)" />
+                  <path d="M15 84 C15 90.1 19.9 95 26 95 C32.1 95 37 90.1 37 84 V71.5 C37 64.5 41.2 59.8 48.5 56.5 L57.5 52.3 C74.5 44.5 85 35.8 85 21 V16 C85 9.9 80.1 5 74 5 C67.9 5 63 9.9 63 16 V24.5 C63 31.5 58.8 36.2 51.5 39.5 L42.5 43.7 C25.5 51.5 15 60.2 15 75 V84 Z" fill="url(#hgrad)" />
+                </svg>
+                <span class="brand-label" id="brandLabel">Helium</span>
+              </div>
+              <span class="ver-text">v1.0.1</span>
+            </div>
+
+            <!-- Desktop Splash -->
+            <div class="view active" id="view-splash" style="margin-top: 40px;">
+              <div>
+                <h2 class="hero-title">Helium</h2>
+                <p class="subtitle">Collaborative Code Studio</p>
+              </div>
+              <div class="progress-section">
+                <div class="status-row">
+                  <span class="status-text" id="splashText">Connecting workbench services…</span>
+                  <span class="status-pct" id="splashPct">68%</span>
+                </div>
+                <div class="track"><div class="fill" id="splashFill" style="width: 68%;"></div></div>
+                <div class="footer-note">&copy; 2026 nausea-intended</div>
+              </div>
+            </div>
+
+            <!-- Windows Setup -->
+            <div class="view" id="view-setup" style="margin-top: 22px;">
+              <div>
+                <h2 class="setup-title">Install Helium</h2>
+                <p class="subtitle">Collaborative Code Studio · Windows x64</p>
+                <label class="loc-label">Destination folder</label>
+                <div class="path-row">
+                  <span class="path-text">C:\Users\You\AppData\Local\Programs\Helium</span>
+                  <button class="change-btn" type="button">Browse</button>
+                </div>
+                <label class="check-row">
+                  <input type="checkbox" checked />
+                  Launch Helium after installation
+                </label>
+              </div>
+              <button class="primary-btn" type="button" onclick="startInstallDemo()">Install</button>
+            </div>
+
+            <!-- Setup Progress -->
+            <div class="view" id="view-installing" style="margin-top: 40px;">
+              <div>
+                <h2 class="setup-title" id="installTitle">Installing Helium</h2>
+                <p class="subtitle" id="installSub">C:\Users\You\AppData\Local\Programs\Helium</p>
+              </div>
+
+              <div class="progress-section">
+                <div class="status-row">
+                  <span class="status-text" id="installStatus">Extracting Helium runtime…</span>
+                  <span class="status-pct" id="installPct">72%</span>
+                </div>
+                <div class="track">
+                  <div class="fill is-sweeping" id="installFill" style="width: 72%;"></div>
+                </div>
+                <div class="footer-note" id="installNote">Please wait while Helium completes setup</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Exact App H-Forming Loader -->
+        <div class="app-loader-box" id="appLoaderBox">
+          <svg id="hFormingSvg" class="h-forming" width="96" height="96" viewBox="0 0 100 100" fill="none" aria-label="Helium logo">
+            <defs>
+              <linearGradient id="hgrad2" x1="12%" y1="20%" x2="88%" y2="80%">
+                <stop offset="0%" stop-color="#3DA9FF" />
+                <stop offset="48%" stop-color="#8EC7F5" />
+                <stop offset="100%" stop-color="#C4CBD2" />
+              </linearGradient>
+            </defs>
+            <path d="M15 16 C15 9.9 19.9 5 26 5 C32.1 5 37 9.9 37 16 V44 C28 48.2 20.5 53.5 15 60 V16 Z" fill="url(#hgrad2)" class="animate-helium-part-left" />
+            <path d="M63 56 C72 51.8 79.5 46.5 85 40 V84 C85 90.1 80.1 95 74 95 C67.9 95 63 90.1 63 84 V56 Z" fill="url(#hgrad2)" class="animate-helium-part-right" />
+            <path d="M15 84 C15 90.1 19.9 95 26 95 C32.1 95 37 90.1 37 84 V71.5 C37 64.5 41.2 59.8 48.5 56.5 L57.5 52.3 C74.5 44.5 85 35.8 85 21 V16 C85 9.9 80.1 5 74 5 C67.9 5 63 9.9 63 16 V24.5 C63 31.5 58.8 36.2 51.5 39.5 L42.5 43.7 C25.5 51.5 15 60.2 15 75 V84 Z" fill="url(#hgrad2)" class="animate-helium-part-ribbon" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="stage-footer">
+        <span id="stageCaption">Launch order: <strong>1. Floating Desktop Splash</strong> (standalone on desktop) → <strong>2. Main Window H-Forming Loader</strong>.</span>
+        <button class="replay-btn" id="replayBtn" type="button" style="display:none;">Replay animation</button>
+      </div>
+    </div>
+
+    <script>
+      const tabs = document.querySelectorAll('.tab');
+      const card = document.getElementById('floatingCard');
+      const appLoaderBox = document.getElementById('appLoaderBox');
+      const closeBtn = document.getElementById('closeBtn');
+      const topRow = document.getElementById('topRow');
+      const brandLabel = document.getElementById('brandLabel');
+      const replayBtn = document.getElementById('replayBtn');
+      const stageCaption = document.getElementById('stageCaption');
+
+      const installFill = document.getElementById('installFill');
+      const installStatus = document.getElementById('installStatus');
+      const installPct = document.getElementById('installPct');
+      const installNote = document.getElementById('installNote');
+
+      const views = {
+        splash: document.getElementById('view-splash'),
+        setup: document.getElementById('view-setup'),
+        installing: document.getElementById('view-installing'),
+      };
+
+      let currentTab = 'splash';
+      let installTimer = null;
+      let hLoopTimer = null;
+
+      function replayHForming() {
+        const svg = document.getElementById('hFormingSvg');
+        if (!svg) return;
+        svg.classList.remove('h-forming');
+        void svg.offsetWidth;
+        svg.classList.add('h-forming');
+      }
+
+      function renderInstallState(pct) {
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        installFill.style.width = clamped + '%';
+        installPct.textContent = clamped + '%';
+        installFill.classList.toggle('is-sweeping', clamped > 0 && clamped < 100);
+
+        if (clamped < 15) {
+          installStatus.textContent = 'Preparing installer payload…';
+        } else if (clamped < 48) {
+          installStatus.textContent = 'Extracting Helium runtime…';
+        } else if (clamped < 78) {
+          installStatus.textContent = 'Installing application files…';
+        } else if (clamped < 100) {
+          installStatus.textContent = 'Creating desktop and Start Menu shortcuts…';
+        } else {
+          installStatus.textContent = 'Installation complete';
+          installNote.textContent = 'Helium is ready to launch';
+        }
+      }
+
+      function startInstallDemo() {
+        setTab('installing');
+        if (installTimer) clearInterval(installTimer);
+        installNote.textContent = 'Please wait while Helium completes setup';
+        let pct = 4;
+        renderInstallState(pct);
+        installTimer = setInterval(() => {
+          if (pct >= 100) {
+            clearInterval(installTimer);
+            installTimer = null;
+            return;
+          }
+          pct = Math.min(100, pct + 2);
+          renderInstallState(pct);
+        }, 90);
+      }
+
+      function setTab(name) {
+        currentTab = name;
+        tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+
+        if (hLoopTimer) {
+          clearInterval(hLoopTimer);
+          hLoopTimer = null;
+        }
+
+        if (name === 'apploader') {
+          card.style.display = 'none';
+          appLoaderBox.classList.add('active');
+          replayBtn.style.display = 'inline-block';
+          stageCaption.innerHTML = 'Exact in-app reveal animation: the three strokes draw and assemble into the <strong>H</strong> mark.';
+          replayHForming();
+          hLoopTimer = setInterval(replayHForming, 2000);
+          return;
+        }
+
+        card.style.display = 'grid';
+        appLoaderBox.classList.remove('active');
+        Object.entries(views).forEach(([k, el]) => el.classList.toggle('active', k === name));
+
+        const isSetup = name === 'setup' || name === 'installing';
+        closeBtn.style.display = isSetup ? 'block' : 'none';
+        topRow.style.paddingRight = isSetup ? '28px' : '0';
+        brandLabel.textContent = isSetup ? 'Helium Setup' : 'Helium';
+        replayBtn.style.display = name === 'installing' ? 'inline-block' : 'none';
+
+        if (name === 'installing') {
+          stageCaption.innerHTML = 'Flagship Windows setup progress state with smooth anodized sapphire bar and calm editorial typography.';
+          if (!installTimer) renderInstallState(72);
+        } else {
+          stageCaption.innerHTML = 'Launch order: <strong>1. Floating Desktop Splash</strong> (standalone on desktop) → <strong>2. Main Window H-Forming Loader</strong>.';
+        }
+      }
+
+      replayBtn.addEventListener('click', () => {
+        if (currentTab === 'apploader') {
+          replayHForming();
+        } else if (currentTab === 'installing') {
+          startInstallDemo();
+        }
+      });
+
+      tabs.forEach((t) => t.addEventListener('click', () => {
+        if (t.dataset.tab === 'installing') {
+          startInstallDemo();
+        } else {
+          if (installTimer) {
+            clearInterval(installTimer);
+            installTimer = null;
+          }
+          setTab(t.dataset.tab);
+        }
+      }));
+    </script>
+  </body>
+</html>
