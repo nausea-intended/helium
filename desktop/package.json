@@ -4,15 +4,15 @@
   "private": true,
   "version": "1.0.0",
   "author": {
-    "name": "nausa-intended",
+    "name": "nausea-intended",
     "email": "noreply@github.com"
   },
-  "homepage": "https://github.com/nausa-intended/helium",
+  "homepage": "https://github.com/nausea-intended/helium",
   "description": "Standalone desktop app for Helium with bundled server, Discord Rich Presence, and GitHub Releases auto-updater",
   "main": "main.cjs",
   "repository": {
     "type": "git",
-    "url": "https://github.com/nausa-intended/helium.git"
+    "url": "https://github.com/nausea-intended/helium.git"
   },
   "scripts": {
     "start": "electron .",
@@ -27,13 +27,13 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "com.nausaintended.helium",
+    "appId": "com.nauseaintended.helium",
     "productName": "Helium",
     "artifactName": "Helium-${version}-${os}-${arch}.${ext}",
     "publish": [
       {
         "provider": "github",
-        "owner": "nausa-intended",
+        "owner": "nausea-intended",
         "repo": "helium",
         "releaseType": "release"
       }
@@ -90,7 +90,7 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Development",
-      "maintainer": "nausa-intended",
+      "maintainer": "nausea-intended",
       "target": [
         "AppImage",
         "deb"

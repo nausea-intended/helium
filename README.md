@@ -8,7 +8,7 @@ A fast, VS Code-style code editor with native Open VSX extensions, MCP host & cl
 - **Open VSX extension host** that unpacks and runs VS Code extensions natively in Node.js with live webview rendering.
 - **MCP host & client** (local-only by default at `/mcp` with tool permissions, workspace scoping, and write approval diffs).
 - **Source control & real-time collaboration** built on Git and Yjs WebSockets.
-- **GitHub Releases auto-updates** wired to `nausa-intended/helium` via `electron-updater`.
+- **GitHub Releases auto-updates** wired to `nausea-intended/helium` via `electron-updater`.
 - **Optional Discord Rich Presence** via the lightweight IPC bridge in `scripts/discord-rpc-bridge.mjs`.
 
 ## Local Development

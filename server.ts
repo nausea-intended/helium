@@ -188,7 +188,7 @@ interface McpLogItem {
   status: 'ok' | 'error';
 }
 
-const DEFAULT_RELEASE_REPO = 'nausa-intended/helium';
+const DEFAULT_RELEASE_REPO = 'nausea-intended/helium';
 
 const DEFAULT_CONFIG: HeliumConfig = {
   releaseRepo: DEFAULT_RELEASE_REPO,
@@ -1695,7 +1695,7 @@ async function startServer(): Promise<void> {
     if (nextRepoRaw.trim()) {
       const valid = safeRepo(nextRepoRaw);
       if (!valid) {
-        return res.status(400).json({ error: 'Enter a valid GitHub repository (e.g. nausa-intended/helium or its GitHub URL).' });
+        return res.status(400).json({ error: 'Enter a valid GitHub repository (e.g. nausea-intended/helium or its GitHub URL).' });
       }
       cleanedRepo = valid;
     }
@@ -1721,7 +1721,7 @@ async function startServer(): Promise<void> {
     const repo = safeRepo(rawRepo);
     if (!repo) {
       return res.status(400).json({
-        error: 'No valid GitHub repository configured. Set owner/repo (e.g. nausa-intended/helium) in Releases.',
+        error: 'No valid GitHub repository configured. Set owner/repo (e.g. nausea-intended/helium) in Releases.',
       });
     }
 

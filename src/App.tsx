@@ -258,7 +258,7 @@ export default function App() {
 
   // Live config & GitHub Releases auto-update state
   const [currentVersion, setCurrentVersion] = React.useState('1.0.0');
-  const [releaseRepo, setReleaseRepo] = React.useState('nausa-intended/helium');
+  const [releaseRepo, setReleaseRepo] = React.useState('nausea-intended/helium');
   const [autoCheckUpdates, setAutoCheckUpdates] = React.useState(true);
   const [includePrereleases, setIncludePrereleases] = React.useState(false);
   const [updateTag, setUpdateTag] = React.useState<string | null>(null);
@@ -695,7 +695,7 @@ export default function App() {
       .then((cfg) => {
         if (!cfg) return;
         const ver = typeof cfg.currentVersion === 'string' ? cfg.currentVersion : '1.0.0';
-        const repo = typeof cfg.releaseRepo === 'string' && cfg.releaseRepo.trim() ? cfg.releaseRepo : 'nausa-intended/helium';
+        const repo = typeof cfg.releaseRepo === 'string' && cfg.releaseRepo.trim() ? cfg.releaseRepo : 'nausea-intended/helium';
         const auto = typeof cfg.autoCheckUpdates === 'boolean' ? cfg.autoCheckUpdates : true;
         const allowPre = typeof cfg.includePrereleases === 'boolean' ? cfg.includePrereleases : false;
         setCurrentVersion((prev) => (desktop ? prev : ver));
@@ -895,7 +895,7 @@ export default function App() {
       });
       if (res.ok) {
         const saved = await res.json();
-        setReleaseRepo(saved.releaseRepo || 'nausa-intended/helium');
+        setReleaseRepo(saved.releaseRepo || 'nausea-intended/helium');
         setAutoCheckUpdates(Boolean(saved.autoCheckUpdates));
         setIncludePrereleases(Boolean(saved.includePrereleases));
       }

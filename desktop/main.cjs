@@ -3,7 +3,7 @@
  *
  * Launches the bundled Helium server locally on 127.0.0.1 (no manual terminal needed),
  * opens Helium in a native desktop window, optionally starts the Discord Rich Presence bridge,
- * and checks GitHub Releases (nausa-intended/helium) for real in-app updates via electron-updater.
+ * and checks GitHub Releases (nausea-intended/helium) for real in-app updates via electron-updater.
  */
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { spawn } = require('node:child_process');
@@ -21,7 +21,7 @@ try {
 
 const DEFAULT_DISCORD_CLIENT_ID = '1585988548509835458';
 const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID || DEFAULT_DISCORD_CLIENT_ID;
-const DEFAULT_OWNER = 'nausa-intended';
+const DEFAULT_OWNER = 'nausea-intended';
 const DEFAULT_REPO = 'helium';
 
 let mainWindow = null;

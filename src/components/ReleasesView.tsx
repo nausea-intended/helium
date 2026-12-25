@@ -44,7 +44,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
   onSaveConfig,
   onUpdateFound,
 }) => {
-  const [repoInput, setRepoInput] = React.useState(releaseRepo || 'nausa-intended/helium');
+  const [repoInput, setRepoInput] = React.useState(releaseRepo || 'nausea-intended/helium');
   const [autoCheck, setAutoCheck] = React.useState(autoCheckUpdates);
   const [prereleases, setPrereleases] = React.useState(includePrereleases);
   const [releases, setReleases] = React.useState<GithubRelease[]>([]);
@@ -57,7 +57,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
   const clientOs = React.useMemo(() => detectClientOs(), []);
 
   React.useEffect(() => {
-    setRepoInput(releaseRepo || 'nausa-intended/helium');
+    setRepoInput(releaseRepo || 'nausea-intended/helium');
   }, [releaseRepo]);
 
   React.useEffect(() => {
@@ -117,13 +117,13 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
   );
 
   React.useEffect(() => {
-    const active = releaseRepo || 'nausa-intended/helium';
+    const active = releaseRepo || 'nausea-intended/helium';
     fetchReleases(active, prereleases);
   }, [releaseRepo, prereleases, fetchReleases]);
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normalized = normalizeGithubRepo(repoInput) || 'nausa-intended/helium';
+    const normalized = normalizeGithubRepo(repoInput) || 'nausea-intended/helium';
     setRepoInput(normalized);
     setSaving(true);
     try {
@@ -143,14 +143,14 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
   };
 
   const handleCheckAll = async () => {
-    const active = releaseRepo || normalizeGithubRepo(repoInput) || 'nausa-intended/helium';
+    const active = releaseRepo || normalizeGithubRepo(repoInput) || 'nausea-intended/helium';
     await fetchReleases(active, prereleases);
     if (desktopBridge) {
       await desktopBridge.checkForUpdates();
     }
   };
 
-  const activeRepoSlug = normalizeGithubRepo(releaseRepo || repoInput) || 'nausa-intended/helium';
+  const activeRepoSlug = normalizeGithubRepo(releaseRepo || repoInput) || 'nausea-intended/helium';
   const repoUrl = `https://github.com/${activeRepoSlug}`;
   const newReleaseUrl = `${repoUrl}/releases/new`;
 
@@ -202,7 +202,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
                 type="text"
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
-                placeholder="nausa-intended/helium or https://github.com/nausa-intended/helium"
+                placeholder="nausea-intended/helium or https://github.com/nausea-intended/helium"
                 className="w-full px-3 py-1.5 bg-[#313131] border border-[#3C3C3C] focus:border-[#0078D4] outline-none text-xs font-mono text-white placeholder:text-[#8A8A8A]"
               />
             </div>

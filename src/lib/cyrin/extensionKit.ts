@@ -57,12 +57,12 @@ jobs:
             dist: 'electron-builder --publish always',
           },
           build: {
-            appId: 'com.nausaintended.helium',
+            appId: 'com.nauseaintended.helium',
             productName: 'Helium',
             publish: [
               {
                 provider: 'github',
-                owner: 'nausa-intended',
+                owner: 'nausea-intended',
                 repo: 'helium',
                 releaseType: 'release',
               },

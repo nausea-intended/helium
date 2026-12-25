@@ -1,6 +1,6 @@
 # Helium Desktop Wrapper
 
-Runs Helium as a standalone native desktop app by launching the bundled Helium server locally on `127.0.0.1`, saving user data under the OS app-data folder, optionally launching the Discord Rich Presence bridge, and checking **GitHub Releases** (`nausa-intended/helium`) for real in-app updates via `electron-updater`.
+Runs Helium as a standalone native desktop app by launching the bundled Helium server locally on `127.0.0.1`, saving user data under the OS app-data folder, optionally launching the Discord Rich Presence bridge, and checking **GitHub Releases** (`nausea-intended/helium`) for real in-app updates via `electron-updater`.
 
 ## Running Locally
 
