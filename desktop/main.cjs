@@ -5,7 +5,7 @@
  * opens Helium in a native desktop window, optionally starts the Discord Rich Presence bridge,
  * and checks GitHub Releases (nausea-intended/helium) for real in-app updates via electron-updater.
  */
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Notification, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -45,14 +45,52 @@ let updateState = {
   repo: activeRepo,
 };
 
+let pendingDeepLink = process.argv.find((arg) => typeof arg === 'string' && arg.startsWith('helium://')) || null;
+
+function extractDeepLinkQuery(deepUrl) {
+  try {
+    const parsed = new URL(deepUrl);
+    if (parsed.protocol !== 'helium:') return '';
+    return parsed.search || '';
+  } catch {
+    return '';
+  }
+}
+
+function applyDeepLinkToWindow(deepUrl) {
+  const qs = extractDeepLinkQuery(deepUrl);
+  if (!qs) return;
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send('helium:deep-link', deepUrl);
+  } else {
+    pendingDeepLink = deepUrl;
+  }
+}
+
+if (app.isPackaged) {
+  try {
+    app.setAsDefaultProtocolClient('helium');
+  } catch {
+    // ignore protocol registration errors
+  }
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    const link = Array.isArray(argv) ? argv.find((a) => typeof a === 'string' && a.startsWith('helium://')) : null;
+    if (link) applyDeepLinkToWindow(link);
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+    }
+  });
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    if (url && url.startsWith('helium://')) {
+      applyDeepLinkToWindow(url);
     }
   });
 }
@@ -74,6 +112,42 @@ function parseOwnerRepo(raw) {
   return { owner, repo, slug: `${owner}/${repo}` };
 }
 
+let updatePrefs = {
+  autoCheckUpdates: true,
+  autoDownloadUpdates: true,
+  includePrereleases: false,
+};
+
+function loadDesktopUpdatePrefs() {
+  try {
+    const cfgPath = path.join(app.getPath('userData'), 'helium-data', 'config.json');
+    if (!fs.existsSync(cfgPath)) return;
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (typeof parsed.autoCheckUpdates === 'boolean') updatePrefs.autoCheckUpdates = parsed.autoCheckUpdates;
+    if (typeof parsed.autoDownloadUpdates === 'boolean') updatePrefs.autoDownloadUpdates = parsed.autoDownloadUpdates;
+    if (typeof parsed.includePrereleases === 'boolean') updatePrefs.includePrereleases = parsed.includePrereleases;
+  } catch {
+    // ignore unreadable config
+  }
+}
+
+function showDesktopNotice(title, body) {
+  try {
+    if (Notification && Notification.isSupported()) {
+      const n = new Notification({ title, body, silent: false });
+      n.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+        }
+      });
+      n.show();
+    }
+  } catch {
+    // ignore notification failures
+  }
+}
+
 function broadcastUpdateState(patch) {
   updateState = { ...updateState, ...patch, currentVersion: app.getVersion(), repo: activeRepo };
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -90,7 +164,8 @@ function configureUpdater(repoSlug) {
     slug: `${DEFAULT_OWNER}/${DEFAULT_REPO}`,
   };
   activeRepo = parsed.slug;
-  autoUpdater.autoDownload = false;
+  autoUpdater.autoDownload = Boolean(updatePrefs.autoDownloadUpdates);
+  autoUpdater.allowPrerelease = Boolean(updatePrefs.includePrereleases);
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.setFeedURL({
     provider: 'github',
@@ -108,13 +183,17 @@ function setupAutoUpdaterEvents() {
   });
 
   autoUpdater.on('update-available', (info) => {
+    const nextVer = info?.version || null;
     broadcastUpdateState({
       status: 'available',
-      availableVersion: info?.version || null,
+      availableVersion: nextVer,
       releaseNotes: typeof info?.releaseNotes === 'string' ? info.releaseNotes : null,
       percent: 0,
       error: null,
     });
+    if (updatePrefs.autoCheckUpdates && !updatePrefs.autoDownloadUpdates && nextVer) {
+      showDesktopNotice('Helium Update Available', `Version v${nextVer} is available to download.`);
+    }
   });
 
   autoUpdater.on('update-not-available', (info) => {
@@ -138,12 +217,16 @@ function setupAutoUpdaterEvents() {
   });
 
   autoUpdater.on('update-downloaded', (info) => {
+    const nextVer = info?.version || updateState.availableVersion;
     broadcastUpdateState({
       status: 'downloaded',
-      availableVersion: info?.version || updateState.availableVersion,
+      availableVersion: nextVer,
       percent: 100,
       error: null,
     });
+    if (nextVer) {
+      showDesktopNotice('Helium Update Ready', `Helium v${nextVer} has been downloaded and is ready to install.`);
+    }
   });
 
   autoUpdater.on('error', (err) => {
@@ -230,8 +313,9 @@ async function ensureServerRunning() {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
-      HOST: '127.0.0.1',
+      HOST: '0.0.0.0',
       PORT: String(port),
+      HELIUM_LOCAL_GUARD: '1',
       HELIUM_DATA_DIR: dataDir,
       HELIUM_WORKSPACES_DIR: workspacesDir,
       HELIUM_DIST_DIR: distDir,
@@ -276,6 +360,19 @@ function registerIpcHandlers() {
     if (!parsed) return updateState;
     configureUpdater(parsed.slug);
     return broadcastUpdateState({ repo: parsed.slug });
+  });
+
+  ipcMain.handle('helium:set-update-prefs', (_event, prefs) => {
+    if (prefs && typeof prefs === 'object') {
+      if (typeof prefs.autoCheckUpdates === 'boolean') updatePrefs.autoCheckUpdates = prefs.autoCheckUpdates;
+      if (typeof prefs.autoDownloadUpdates === 'boolean') updatePrefs.autoDownloadUpdates = prefs.autoDownloadUpdates;
+      if (typeof prefs.includePrereleases === 'boolean') updatePrefs.includePrereleases = prefs.includePrereleases;
+      if (autoUpdater) {
+        autoUpdater.autoDownload = Boolean(updatePrefs.autoDownloadUpdates);
+        autoUpdater.allowPrerelease = Boolean(updatePrefs.includePrereleases);
+      }
+    }
+    return updateState;
   });
 
   ipcMain.handle('helium:check-for-updates', async () => {
@@ -414,13 +511,56 @@ function closeSplashWindow() {
   splashWindow = null;
 }
 
+function getWindowStatePath() {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+
+function loadWindowState() {
+  const fallback = { width: 1400, height: 880, x: undefined, y: undefined, isMaximized: false };
+  try {
+    const raw = fs.readFileSync(getWindowStatePath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    const width = Number.isFinite(parsed.width) && parsed.width >= 960 ? Math.round(parsed.width) : fallback.width;
+    const height = Number.isFinite(parsed.height) && parsed.height >= 600 ? Math.round(parsed.height) : fallback.height;
+    const x = Number.isFinite(parsed.x) ? Math.round(parsed.x) : undefined;
+    const y = Number.isFinite(parsed.y) ? Math.round(parsed.y) : undefined;
+    const isMaximized = Boolean(parsed.isMaximized);
+    return { width, height, x, y, isMaximized };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveWindowState(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    const isMaximized = win.isMaximized();
+    const bounds = isMaximized ? win.getNormalBounds() : win.getBounds();
+    fs.writeFileSync(
+      getWindowStatePath(),
+      JSON.stringify({
+        width: bounds.width,
+        height: bounds.height,
+        x: bounds.x,
+        y: bounds.y,
+        isMaximized,
+      }),
+      'utf8'
+    );
+  } catch {
+    // ignore write failures
+  }
+}
+
 function createWindow(heliumUrl) {
   const icoPath = path.join(__dirname, 'build', 'icon.ico');
   const pngPath = path.join(__dirname, 'build', 'icon.png');
   const iconCandidate = process.platform === 'win32' && fs.existsSync(icoPath) ? icoPath : pngPath;
+  const winState = loadWindowState();
   mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 880,
+    width: winState.width,
+    height: winState.height,
+    ...(winState.x !== undefined && winState.y !== undefined ? { x: winState.x, y: winState.y } : {}),
     minWidth: 960,
     minHeight: 600,
     show: !splashWindow,
@@ -435,6 +575,19 @@ function createWindow(heliumUrl) {
       sandbox: true,
     },
   });
+
+  if (winState.isMaximized) {
+    mainWindow.maximize();
+  }
+
+  let saveTimer = null;
+  const scheduleSave = () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => saveWindowState(mainWindow), 300);
+  };
+  mainWindow.on('resize', scheduleSave);
+  mainWindow.on('move', scheduleSave);
+  mainWindow.on('close', () => saveWindowState(mainWindow));
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url) && !url.startsWith(heliumUrl)) {
@@ -455,21 +608,32 @@ function createWindow(heliumUrl) {
     }, 320);
   };
 
-  mainWindow.loadURL(heliumUrl);
+  const targetUrl = pendingDeepLink
+    ? `${heliumUrl.replace(/\?.*$/, '').replace(/\/+$/, '')}/${extractDeepLinkQuery(pendingDeepLink)}`
+    : heliumUrl;
+  pendingDeepLink = null;
+  mainWindow.loadURL(targetUrl);
   mainWindow.webContents.on('did-finish-load', () => {
     updateSplashStatus(90, 'Loading editor interface\u2026');
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('helium:update-state', updateState);
+      if (pendingDeepLink) {
+        const queued = pendingDeepLink;
+        pendingDeepLink = null;
+        mainWindow.webContents.send('helium:deep-link', queued);
+      }
     }
     revealMain();
   });
   mainWindow.on('closed', () => {
+    if (saveTimer) clearTimeout(saveTimer);
     mainWindow = null;
   });
 }
 
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;
+  loadDesktopUpdatePrefs();
   setupAutoUpdaterEvents();
   registerIpcHandlers();
   createSplashWindow();
@@ -479,7 +643,7 @@ app.whenReady().then(async () => {
     updateSplashStatus(68, 'Connecting workbench services\u2026');
     startDiscordBridge(heliumUrl);
     createWindow(heliumUrl);
-    if (autoUpdater && app.isPackaged) {
+    if (autoUpdater && app.isPackaged && updatePrefs.autoCheckUpdates) {
       autoUpdater.checkForUpdates().catch(() => {});
     }
   } catch (err) {

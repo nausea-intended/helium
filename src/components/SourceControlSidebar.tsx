@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Undo2,
 } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmDialog';
 
 export interface GitChange {
   path: string;
@@ -67,6 +68,7 @@ export const SourceControlSidebar: React.FC<SourceControlSidebarProps> = ({
   const [commits, setCommits] = React.useState<GitCommitItem[]>([]);
   const [stashes, setStashes] = React.useState<GitStashItem[]>([]);
   const [stashMsg, setStashMsg] = React.useState('');
+  const [pendingDiscardPath, setPendingDiscardPath] = React.useState<string | null>(null);
 
   const safeWs = workspaceName ? workspaceName.replace(/[^a-zA-Z0-9-_]/g, '-') : '';
 
@@ -384,7 +386,7 @@ export const SourceControlSidebar: React.FC<SourceControlSidebarProps> = ({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            onClick={() => callGit('discard', { path: c.path })}
+                            onClick={() => setPendingDiscardPath(c.path)}
                             title="Discard Changes"
                             className="opacity-0 group-hover:opacity-100 p-0.5 hover:text-[#F14C4C] cursor-pointer"
                           >
@@ -476,6 +478,21 @@ export const SourceControlSidebar: React.FC<SourceControlSidebarProps> = ({
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDiscardPath)}
+        title="Discard Uncommitted Changes"
+        message={`Discard all uncommitted changes in "${pendingDiscardPath || ''}"?`}
+        detail="Your working tree edits to this file will be permanently lost."
+        confirmLabel="Discard Changes"
+        danger
+        onCancel={() => setPendingDiscardPath(null)}
+        onConfirm={() => {
+          const target = pendingDiscardPath;
+          setPendingDiscardPath(null);
+          if (target) callGit('discard', { path: target });
+        }}
+      />
     </div>
   );
 };

@@ -1,15 +1,15 @@
 # Helium
 
-A fast, VS Code-style code editor with native Open VSX extensions, MCP host & client tooling, collaborative editing, Git integration, and GitHub Releases auto-updates.
+A fast, VS Code-style code editor with Worldwide P2P collaboration, native Open VSX extensions, MCP host & client tooling, Git integration, and automatic desktop updates.
 
 ## Features
 
 - **Monaco-powered editor** with multi-tab editing, command palette, workspace search, themes, snippets, and keybindings.
+- **Worldwide P2P collaboration** built on WebRTC and Yjs CRDTs—share a `helium://` link across networks with zero relay setup, or connect to a custom WebSocket relay when needed.
 - **Open VSX extension host** that unpacks and runs VS Code extensions natively in Node.js with live webview rendering.
 - **MCP host & client** (local-only by default at `/mcp` with tool permissions, workspace scoping, and write approval diffs).
-- **Source control & real-time collaboration** built on Git and Yjs WebSockets.
-- **GitHub Releases auto-updates** wired to `nausea-intended/helium` via `electron-updater`.
-- **Optional Discord Rich Presence** via the lightweight IPC bridge in `scripts/discord-rpc-bridge.mjs`.
+- **Integrated Git & terminal** with diffs, commits, blame, and optional output broadcasting.
+- **Automatic desktop updates** with configurable notifications, background downloads, and pre-release channel selection.
 
 ## Local Development
 
@@ -39,11 +39,11 @@ node -e "const fs=require('fs'); fs.rmSync('desktop/resources',{recursive:true,f
 cd desktop && npm install && npm run dist
 ```
 
-Pushing a version tag (`v1.0.0`, `v1.0.1`, …) triggers `.github/workflows/release.yml`, which builds Windows, macOS, and Linux installers and publishes them with `latest*.yml` manifests for in-app updates.
+Pushing a version tag (e.g. `v1.1.1`) triggers `.github/workflows/release.yml` to build Windows, macOS, and Linux installers with update manifests.
 
 ## Environment Variables
 
-See `.env.example` for optional configuration (`PORT`, `HOST`, `HELIUM_DATA_DIR`, `HELIUM_WORKSPACES_DIR`, `MCP_PUBLIC_URL`, `DISCORD_CLIENT_ID`).
+See `.env.example` for optional self-hosting configuration (`PORT`, `HOST`, `MCP_PUBLIC_URL`, `DISCORD_CLIENT_ID`).
 
 ## License
 

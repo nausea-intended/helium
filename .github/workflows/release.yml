@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -69,11 +69,11 @@ jobs:
           node scripts/prepare-build-assets.mjs
           ls -lh build/
           test -f build/icon.ico
+          test -f build/setup-icon.ico
           test -f build/icon.png
           test -f build/splash-keyart.png
           test -f build/installerSidebar.bmp
           test -f build/installerHeader.bmp
-          test -f build/installer.nsh
           npx electron-builder --publish never
 
       - name: Build flagship frameless Windows setup launcher
@@ -82,8 +82,13 @@ jobs:
         run: |
           $pkg = Get-Content desktop/package.json -Raw | ConvertFrom-Json
           $ver = $pkg.version
-          $payload = "desktop/dist/Helium-$ver-win-x64.exe"
-          $outExe = "desktop/dist/Helium-Setup-$ver-win-x64.exe"
+          $payloadItem = Get-ChildItem -Path "desktop/dist" -Filter "Helium-*.exe" | Where-Object { $_.Name -notlike "Helium-Setup-*" } | Select-Object -First 1
+          if (-not $payloadItem) {
+            Get-ChildItem -Path "desktop/dist"
+            throw "NSIS payload .exe was not generated in desktop/dist"
+          }
+          $payload = $payloadItem.FullName
+          $outExe = Join-Path (Resolve-Path "desktop/dist") "Helium-Setup-$ver-win-x64.exe"
           & desktop/installer/build-setup.ps1 -Version $ver -PayloadPath $payload -OutputPath $outExe
 
       - name: Upload built installers & update manifests
@@ -94,18 +99,86 @@ jobs:
           path: |
             desktop/dist/*.exe
             desktop/dist/*.exe.blockmap
-            desktop/dist/*.dmg
-            desktop/dist/*.dmg.blockmap
-            desktop/dist/*.zip
-            desktop/dist/*.zip.blockmap
             desktop/dist/*.AppImage
             desktop/dist/*.deb
             desktop/dist/latest*.yml
 
+  build-macos:
+    name: Build (macOS)
+    runs-on: macos-14
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync package versions with release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          node -e "
+            const fs = require('fs');
+            for (const file of ['package.json', 'desktop/package.json']) {
+              if (!fs.existsSync(file)) continue;
+              const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+              pkg.version = process.env.TAG_VER;
+              fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n');
+            }
+          "
+        env:
+          TAG_VER: ${{ github.ref_name }}
+
+      - name: Install dependencies & build Helium web + server bundles
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npm run build:server
+
+      - name: Stage standalone resources into desktop/
+        shell: bash
+        run: |
+          rm -rf desktop/resources
+          mkdir -p desktop/resources/scripts
+          cp -r dist desktop/resources/dist
+          cp -r dist-server desktop/resources/dist-server
+          cp scripts/discord-rpc-bridge.mjs desktop/resources/scripts/discord-rpc-bridge.mjs
+
+      - name: Install desktop dependencies & package macOS installer
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          hdiutil info | awk '/\/dev\/disk[0-9]/ {print $1}' | xargs -I {} hdiutil detach -force {} || true
+          npm install --no-audit --no-fund
+          node scripts/prepare-build-assets.mjs
+          ls -lh build/
+          test -f build/icon.png
+          test -f build/splash-keyart.png
+          npx electron-builder --publish never
+
+      - name: Upload macOS installers & update manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: helium-release-macos
+          if-no-files-found: warn
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.dmg.blockmap
+            desktop/dist/*.zip
+            desktop/dist/*.zip.blockmap
+            desktop/dist/latest*.yml
+
   publish:
     name: Publish GitHub Release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, build-macos]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -119,11 +192,23 @@ jobs:
       - name: List release assets
         run: ls -lh artifacts
 
+      - name: Compute release title
+        id: rel_meta
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_NAME}" = "v1.1.1" ]; then
+            echo "title=Helium v1.1.1 — First Light (Stable)" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            echo "title=Helium ${GITHUB_REF_NAME} (Pre-release)" >> "$GITHUB_OUTPUT"
+          else
+            echo "title=Helium ${GITHUB_REF_NAME} — Stable" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create GitHub Release and attach all installers
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: Helium ${{ github.ref_name }}
+          name: ${{ steps.rel_meta.outputs.title }}
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}

@@ -42,7 +42,7 @@ import {
 } from 'lucide-react';
 import { WelcomeView } from './components/WelcomeView';
 import { MonacoCodeEditor, MonacoDiffView, ExternalEditPatch, GitBlameLine, McpLiveCursor } from './components/MonacoCodeEditor';
-import { FileTree } from './components/FileTree';
+import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { FilePreview } from './components/FilePreview';
 import { SourceControlSidebar, GitStatusPayload } from './components/SourceControlSidebar';
 import { SearchSidebar } from './components/SearchSidebar';
@@ -63,6 +63,8 @@ import { SdkDrawer } from './components/SdkDrawer';
 import { ExtensionKitView } from './components/ExtensionKitView';
 import { CollabSidebar } from './components/CollabSidebar';
 import { HeliumLogo } from './components/HeliumLogo';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   ActivityPrefs,
   CollabAuditEntry,
@@ -78,9 +80,14 @@ import {
   LocalCursorPrefs,
   RemoteCursorDisplay,
   buildAppCursorCss,
+  extractInviteP2p,
+  extractInviteServer,
+  extractInviteToken,
+  extractRoomCode,
   getCollabWsUrl,
   getEventsWsUrl,
   getUrlCollabCode,
+  getUrlCollabP2p,
   getUrlCollabServer,
   getUrlCollabToken,
   loadActivityPrefs,
@@ -97,6 +104,7 @@ import {
   saveCollabServerUrl,
   saveMcpCursorColor,
 } from './lib/collab';
+import { CollabSocketLike, P2pGuestSocket, P2pHostBridge } from './lib/p2pCollab';
 import { CollabCrdtManager } from './lib/collabCrdt';
 import { DEFAULT_SETTINGS, HeliumSettings, loadSettings, saveSettings } from './lib/settings';
 import {
@@ -260,14 +268,23 @@ export default function App() {
     return initial[0]?.id || '';
   });
 
-  // Live config & GitHub Releases auto-update state
-  const [currentVersion, setCurrentVersion] = React.useState('1.0.0');
+  // Live config & auto-update preferences
+  const [currentVersion, setCurrentVersion] = React.useState('1.1.1');
   const [releaseRepo, setReleaseRepo] = React.useState('nausea-intended/helium');
   const [autoCheckUpdates, setAutoCheckUpdates] = React.useState(true);
+  const [autoDownloadUpdates, setAutoDownloadUpdates] = React.useState(true);
   const [includePrereleases, setIncludePrereleases] = React.useState(false);
   const [updateTag, setUpdateTag] = React.useState<string | null>(null);
   const [desktopUpdateState, setDesktopUpdateState] = React.useState<DesktopUpdateState | null>(null);
   const [installedExtCount, setInstalledExtCount] = React.useState(0);
+  const [pendingConfirm, setPendingConfirm] = React.useState<{
+    title: string;
+    message: string;
+    detail?: string;
+    confirmLabel?: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
 
   // Open VSX full extracted contributions & persisted extension settings
   const [extensionThemes, setExtensionThemes] = React.useState<ExtractedTheme[]>([]);
@@ -408,6 +425,7 @@ export default function App() {
 
   const [artifacts, setArtifacts] = React.useState<Record<string, Uint8Array>>({});
   const importInputRef = React.useRef<HTMLInputElement | null>(null);
+  const folderInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Real-time collaboration state (server-authoritative over WebSocket)
   const [collabRoom, setCollabRoom] = React.useState<CollabRoomSnapshot | null>(null);
@@ -424,8 +442,13 @@ export default function App() {
   const [collabError, setCollabError] = React.useState<string | null>(null);
   const [watchingId, setWatchingId] = React.useState<string | null>(null);
   const [unreadChat, setUnreadChat] = React.useState(0);
-  const collabWsRef = React.useRef<WebSocket | null>(null);
+  const [p2pPeerId, setP2pPeerId] = React.useState<string | null>(null);
+  const [p2pStatus, setP2pStatus] = React.useState<'idle' | 'connecting' | 'ready' | 'error'>('idle');
+  const collabWsRef = React.useRef<CollabSocketLike | null>(null);
   const collabWsUrlRef = React.useRef<string>('');
+  const openCallbacksRef = React.useRef<Array<(ws: CollabSocketLike) => void>>([]);
+  const p2pBridgeRef = React.useRef<P2pHostBridge | null>(null);
+  const activeP2pTargetRef = React.useRef<string>('');
   const crdtRef = React.useRef<CollabCrdtManager>(new CollabCrdtManager());
   const collabRoomRef = React.useRef<CollabRoomSnapshot | null>(null);
   collabRoomRef.current = collabRoom;
@@ -483,7 +506,7 @@ export default function App() {
   }, []);
 
   const activeWs = React.useMemo(
-    () => workspaces.find((w) => w.id === activeWsId) ?? workspaces[0] ?? null,
+    () => (activeWsId ? workspaces.find((w) => w.id === activeWsId) ?? null : null),
     [workspaces, activeWsId]
   );
 
@@ -696,7 +719,11 @@ export default function App() {
       unsubscribeDesktop = desktop.onUpdateState((st) => {
         setDesktopUpdateState(st);
         if (st?.availableVersion && (st.status === 'available' || st.status === 'downloading' || st.status === 'downloaded')) {
-          setUpdateTag(`v${st.availableVersion.replace(/^v/i, '')}`);
+          const verTag = `v${st.availableVersion.replace(/^v/i, '')}`;
+          setUpdateTag(verTag);
+          if (st.status === 'downloaded') {
+            showExtToast('info', `Helium ${verTag} downloaded and ready to install.`);
+          }
         }
       });
     }
@@ -705,25 +732,35 @@ export default function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
         if (!cfg) return;
-        const ver = typeof cfg.currentVersion === 'string' ? cfg.currentVersion : '1.0.0';
+        const ver = typeof cfg.currentVersion === 'string' ? cfg.currentVersion : '1.1.1';
         const repo = typeof cfg.releaseRepo === 'string' && cfg.releaseRepo.trim() ? cfg.releaseRepo : 'nausea-intended/helium';
         const auto = typeof cfg.autoCheckUpdates === 'boolean' ? cfg.autoCheckUpdates : true;
+        const autoDownload = typeof cfg.autoDownloadUpdates === 'boolean' ? cfg.autoDownloadUpdates : true;
         const allowPre = typeof cfg.includePrereleases === 'boolean' ? cfg.includePrereleases : false;
         setCurrentVersion((prev) => (desktop ? prev : ver));
         setReleaseRepo(repo);
         setAutoCheckUpdates(auto);
+        setAutoDownloadUpdates(autoDownload);
         setIncludePrereleases(allowPre);
         desktop?.setUpdateRepo(repo).catch(() => {});
-        if (repo && auto) {
-          fetch(`/api/releases?repo=${encodeURIComponent(repo)}`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data) => {
+        desktop?.setUpdatePrefs?.({
+          autoCheckUpdates: auto,
+          autoDownloadUpdates: autoDownload,
+          includePrereleases: allowPre,
+        }).catch(() => {});
+        if (auto) {
+          Promise.all([
+            fetch('/api/releases').then((r) => (r.ok ? r.json() : null)),
+            desktop ? desktop.getAppVersion().catch(() => ver) : Promise.resolve(ver),
+          ])
+            .then(([data, runningVer]) => {
               const list = Array.isArray(data?.releases) ? data.releases : [];
               const latest = allowPre
                 ? list[0]
                 : list.find((rel: { prerelease?: boolean }) => !rel.prerelease) || null;
-              if (latest?.tagName && compareSemver(latest.tagName, ver) > 0) {
+              if (latest?.tagName && compareSemver(latest.tagName, runningVer || ver) > 0) {
                 setUpdateTag(latest.tagName);
+                showExtToast('info', `Helium ${latest.tagName} is available.`);
               }
             })
             .catch(() => {});
@@ -898,21 +935,59 @@ export default function App() {
   }, [refreshGitStatus]);
 
   const handleSaveReleaseConfig = React.useCallback(
-    async (next: { releaseRepo: string; autoCheckUpdates: boolean; includePrereleases: boolean }) => {
+    async (next: {
+      autoCheckUpdates: boolean;
+      autoDownloadUpdates: boolean;
+      includePrereleases: boolean;
+    }) => {
       const res = await fetch('/api/config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next),
+        body: JSON.stringify({ ...next, releaseRepo }),
       });
       if (res.ok) {
         const saved = await res.json();
-        setReleaseRepo(saved.releaseRepo || 'nausea-intended/helium');
-        setAutoCheckUpdates(Boolean(saved.autoCheckUpdates));
-        setIncludePrereleases(Boolean(saved.includePrereleases));
+        const autoCheck = Boolean(saved.autoCheckUpdates);
+        const autoDownload = saved.autoDownloadUpdates !== false;
+        const allowPre = Boolean(saved.includePrereleases);
+        setAutoCheckUpdates(autoCheck);
+        setAutoDownloadUpdates(autoDownload);
+        setIncludePrereleases(allowPre);
+        getHeliumDesktop()?.setUpdatePrefs?.({
+          autoCheckUpdates: autoCheck,
+          autoDownloadUpdates: autoDownload,
+          includePrereleases: allowPre,
+        }).catch(() => {});
       }
     },
-    []
+    [releaseRepo]
   );
+
+  const handleManualUpdateCheck = React.useCallback(async () => {
+    const desktop = getHeliumDesktop();
+    try {
+      const res = await fetch('/api/releases');
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data?.releases) ? data.releases : [];
+        const latest = includePrereleases
+          ? list[0]
+          : list.find((rel: { prerelease?: boolean }) => !rel.prerelease) || null;
+        if (latest?.tagName && compareSemver(latest.tagName, currentVersion) > 0) {
+          setUpdateTag(latest.tagName);
+          showExtToast('info', `Update ${latest.tagName} is available.`);
+        } else {
+          setUpdateTag(null);
+          showExtToast('info', `Helium v${currentVersion} is up to date.`);
+        }
+      }
+    } catch {
+      showExtToast('warn', 'Could not check for updates right now.');
+    }
+    if (desktop) {
+      await desktop.checkForUpdates().catch(() => {});
+    }
+  }, [currentVersion, includePrereleases, showExtToast]);
 
   // Sync active workspace to server disk on switch (skip when joining a guest collab room)
   React.useEffect(() => {
@@ -928,6 +1003,15 @@ export default function App() {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(payload));
     }
+  }, []);
+
+  const stopP2pHostBridge = React.useCallback(() => {
+    if (p2pBridgeRef.current) {
+      p2pBridgeRef.current.destroy();
+      p2pBridgeRef.current = null;
+    }
+    setP2pPeerId(null);
+    setP2pStatus('idle');
   }, []);
 
   const applyRoomSnapshot = React.useCallback((snapshot: CollabRoomSnapshot, isJoinOrCreate: boolean) => {
@@ -1040,6 +1124,8 @@ export default function App() {
       setHiddenCursorIds([]);
       setUnreadChat(0);
       lastRoomCodeRef.current = null;
+      activeP2pTargetRef.current = '';
+      stopP2pHostBridge();
       return;
     }
 
@@ -1047,12 +1133,18 @@ export default function App() {
       crdtRef.current.clear();
       setCollabError(String(msg.reason || 'Collaboration session ended.'));
       setCollabRoom(null);
+      setKnockingState(null);
       setWatchingId(null);
       setHiddenCursorIds([]);
       lastRoomCodeRef.current = null;
+      activeP2pTargetRef.current = '';
+      stopP2pHostBridge();
       intentionalCloseRef.current = true;
       collabWsRef.current?.close();
       collabWsRef.current = null;
+      collabWsUrlRef.current = '';
+      activeCollabServerRef.current = collabServerUrlRef.current;
+      setActiveCollabServer(collabServerUrlRef.current);
       setCollabConn('idle');
       return;
     }
@@ -1442,97 +1534,125 @@ export default function App() {
         }
       }
     }
-  }, [applyRoomSnapshot]);
+  }, [applyRoomSnapshot, stopP2pHostBridge]);
 
-  const ensureCollabSocket = React.useCallback((onOpenAction?: (ws: WebSocket) => void, serverOverride?: string) => {
-    intentionalCloseRef.current = false;
-    if (reconnectTimerRef.current) {
-      window.clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-    const desiredServer = serverOverride !== undefined
-      ? (serverOverride ? normalizeCollabWsUrl(serverOverride) : '')
-      : activeCollabServerRef.current;
-    const targetWsUrl = desiredServer || (
-      typeof window !== 'undefined'
-        ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/collab`
-        : getCollabWsUrl('')
-    );
-    activeCollabServerRef.current = desiredServer;
-    setActiveCollabServer(desiredServer);
-
-    const existing = collabWsRef.current;
-    if (existing && collabWsUrlRef.current === targetWsUrl) {
-      if (existing.readyState === WebSocket.OPEN) {
-        onOpenAction?.(existing);
-        return;
+  const ensureCollabSocket = React.useCallback(
+    (onOpenAction?: (ws: CollabSocketLike) => void, serverOverride?: string, p2pOverride?: string) => {
+      intentionalCloseRef.current = false;
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
       }
-      if (existing.readyState === WebSocket.CONNECTING) {
-        if (onOpenAction) existing.addEventListener('open', () => onOpenAction(existing), { once: true });
-        return;
-      }
-    } else if (existing) {
-      collabWsRef.current = null;
-      collabWsUrlRef.current = '';
-      try {
-        existing.close();
-      } catch {
-        // ignore
-      }
-    }
 
-    setCollabConn(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
-    const ws = new WebSocket(targetWsUrl);
-    collabWsRef.current = ws;
-    collabWsUrlRef.current = targetWsUrl;
+      const desiredP2p =
+        p2pOverride !== undefined ? p2pOverride.trim() : activeP2pTargetRef.current;
+      activeP2pTargetRef.current = desiredP2p;
 
-    ws.onopen = () => {
-      if (collabWsRef.current !== ws) return;
-      reconnectAttemptRef.current = 0;
-      setCollabConn('connected');
-      if (onOpenAction) {
-        onOpenAction(ws);
-      } else if (lastRoomCodeRef.current) {
-        ws.send(
-          JSON.stringify({
-            type: 'room:join',
-            code: lastRoomCodeRef.current,
-            name: collabNameRef.current,
-            clientKey: collabClientKey,
-            cursorColor: cursorPrefsRef.current.color,
-            cursorStyle: cursorPrefsRef.current.style,
-            preferredId: lastSelfIdRef.current,
+      const desiredServer =
+        desiredP2p
+          ? ''
+          : serverOverride !== undefined
+            ? serverOverride
+              ? normalizeCollabWsUrl(serverOverride)
+              : ''
+            : activeCollabServerRef.current;
+
+      const targetKey = desiredP2p
+        ? `p2p:${desiredP2p}`
+        : desiredServer ||
+          (typeof window !== 'undefined'
+            ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/collab`
+            : getCollabWsUrl(''));
+
+      activeCollabServerRef.current = desiredServer;
+      setActiveCollabServer(desiredServer);
+
+      const existing = collabWsRef.current;
+      if (existing && collabWsUrlRef.current === targetKey) {
+        if (existing.readyState === 1) {
+          onOpenAction?.(existing);
+          return;
+        }
+        if (existing.readyState === 0) {
+          if (onOpenAction) openCallbacksRef.current.push(onOpenAction);
+          return;
+        }
+      } else if (existing) {
+        collabWsRef.current = null;
+        collabWsUrlRef.current = '';
+        openCallbacksRef.current = [];
+        try {
+          existing.close();
+        } catch {
+          // ignore
+        }
+      }
+
+      setCollabConn(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
+      openCallbacksRef.current = onOpenAction ? [onOpenAction] : [];
+
+      const ws: CollabSocketLike = desiredP2p
+        ? new P2pGuestSocket(desiredP2p, (diag) => {
+            if (collabWsRef.current === ws) setCollabError(diag);
           })
-        );
-      }
-    };
+        : new WebSocket(targetKey);
 
-    ws.onmessage = (ev) => {
-      if (collabWsRef.current !== ws) return;
-      if (typeof ev.data === 'string') handleCollabMessage(ev.data);
-    };
+      collabWsRef.current = ws;
+      collabWsUrlRef.current = targetKey;
 
-    ws.onclose = () => {
-      if (collabWsRef.current !== ws) return;
-      collabWsRef.current = null;
-      collabWsUrlRef.current = '';
-      if (intentionalCloseRef.current || !lastRoomCodeRef.current) {
-        setCollabConn('idle');
-        return;
-      }
-      setCollabConn('reconnecting');
-      const delay = Math.min(5000, 800 * Math.pow(1.6, reconnectAttemptRef.current));
-      reconnectAttemptRef.current += 1;
-      reconnectTimerRef.current = window.setTimeout(() => {
-        ensureCollabSocket();
-      }, delay);
-    };
+      ws.onopen = () => {
+        if (collabWsRef.current !== ws) return;
+        reconnectAttemptRef.current = 0;
+        setCollabConn('connected');
+        const cbs = openCallbacksRef.current.splice(0);
+        if (cbs.length > 0) {
+          cbs.forEach((cb) => cb(ws));
+        } else if (lastRoomCodeRef.current) {
+          ws.send(
+            JSON.stringify({
+              type: 'room:join',
+              code: lastRoomCodeRef.current,
+              name: collabNameRef.current,
+              clientKey: collabClientKey,
+              cursorColor: cursorPrefsRef.current.color,
+              cursorStyle: cursorPrefsRef.current.style,
+              preferredId: lastSelfIdRef.current,
+            })
+          );
+        }
+      };
 
-    ws.onerror = () => {
-      if (collabWsRef.current !== ws) return;
-      setCollabError('WebSocket connection error — retrying...');
-    };
-  }, [handleCollabMessage, collabClientKey]);
+      ws.onmessage = (ev: { data: unknown }) => {
+        if (collabWsRef.current !== ws) return;
+        if (typeof ev.data === 'string') handleCollabMessage(ev.data);
+      };
+
+      ws.onclose = () => {
+        if (collabWsRef.current !== ws) return;
+        collabWsRef.current = null;
+        collabWsUrlRef.current = '';
+        openCallbacksRef.current = [];
+        if (intentionalCloseRef.current || !lastRoomCodeRef.current) {
+          setCollabConn('idle');
+          return;
+        }
+        setCollabConn('reconnecting');
+        const delay = Math.min(5000, 800 * Math.pow(1.6, reconnectAttemptRef.current));
+        reconnectAttemptRef.current += 1;
+        reconnectTimerRef.current = window.setTimeout(() => {
+          ensureCollabSocket();
+        }, delay);
+      };
+
+      ws.onerror = () => {
+        if (collabWsRef.current !== ws) return;
+        if (!desiredP2p) {
+          setCollabError('WebSocket connection error — retrying...');
+        }
+      };
+    },
+    [handleCollabMessage, collabClientKey]
+  );
 
   const handleChangeCollabServerUrl = React.useCallback((raw: string) => {
     const saved = saveCollabServerUrl(raw);
@@ -1556,75 +1676,128 @@ export default function App() {
       intentionalCloseRef.current = true;
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       collabWsRef.current?.close();
+      stopP2pHostBridge();
     };
-  }, []);
+  }, [stopP2pHostBridge]);
 
-  const handleHostSession = React.useCallback((defaultRole: 'editor' | 'viewer') => {
-    if (!activeWs) return;
-    setCollabError(null);
-    const syncedFiles = activeWs.files
-      .filter((f) => !f.binaryBase64 || f.binaryBase64.length <= 1_400_000)
-      .map((f) =>
-        f.binaryBase64
-          ? { path: f.path, content: '', binaryBase64: f.binaryBase64 }
-          : { path: f.path, content: f.content }
-      );
-    ensureCollabSocket((ws) => {
-      ws.send(
-        JSON.stringify({
-          type: 'room:create',
-          workspaceName: activeWs.name,
-          name: collabNameRef.current,
-          clientKey: collabClientKey,
-          cursorColor: cursorPrefsRef.current.color,
-          cursorStyle: cursorPrefsRef.current.style,
-          defaultRole,
-          activeFile: activeTab && !isSpecialTab(activeTab) ? activeTab : null,
-          files: syncedFiles,
-        })
-      );
-    }, collabServerUrlRef.current);
-  }, [activeWs, activeTab, ensureCollabSocket, collabClientKey]);
+  const handleHostSession = React.useCallback(
+    (defaultRole: 'editor' | 'viewer') => {
+      if (!activeWs) return;
+      setCollabError(null);
+      activeP2pTargetRef.current = '';
+      const syncedFiles = activeWs.files
+        .filter((f) => !f.binaryBase64 || f.binaryBase64.length <= 1_400_000)
+        .map((f) =>
+          f.binaryBase64
+            ? { path: f.path, content: '', binaryBase64: f.binaryBase64 }
+            : { path: f.path, content: f.content }
+        );
 
-  const handleJoinSession = React.useCallback((code: string, password?: string, inviteToken?: string, serverOverride?: string) => {
-    const clean = code.trim().toUpperCase();
-    if (!clean) return;
-    setCollabError(null);
-    setKnockingState(null);
-    const targetServer = serverOverride !== undefined ? serverOverride : collabServerUrlRef.current;
-    ensureCollabSocket((ws) => {
-      ws.send(
-        JSON.stringify({
-          type: 'room:join',
-          code: clean,
-          name: collabNameRef.current,
-          clientKey: collabClientKey,
-          cursorColor: cursorPrefsRef.current.color,
-          cursorStyle: cursorPrefsRef.current.style,
-          ...(password ? { password } : {}),
-          ...(inviteToken ? { inviteToken } : {}),
-        })
-      );
-    }, targetServer);
-  }, [ensureCollabSocket, collabClientKey]);
+      // Start Worldwide P2P host bridge automatically when not using a custom Relay server
+      stopP2pHostBridge();
+      if (!collabServerUrlRef.current) {
+        const bridge = new P2pHostBridge(getCollabWsUrl(''), (state, id) => {
+          setP2pStatus(state);
+          setP2pPeerId(id);
+        });
+        p2pBridgeRef.current = bridge;
+        bridge.start().catch(() => {});
+      }
 
-  const handleReopenSession = React.useCallback((code: string) => {
-    const clean = code.trim().toUpperCase();
-    if (!clean) return;
-    setCollabError(null);
-    ensureCollabSocket((ws) => {
-      ws.send(
-        JSON.stringify({
-          type: 'room:reopen',
-          code: clean,
-          name: collabNameRef.current,
-          clientKey: collabClientKey,
-          cursorColor: cursorPrefsRef.current.color,
-          cursorStyle: cursorPrefsRef.current.style,
-        })
+      ensureCollabSocket(
+        (ws) => {
+          ws.send(
+            JSON.stringify({
+              type: 'room:create',
+              workspaceName: activeWs.name,
+              name: collabNameRef.current,
+              clientKey: collabClientKey,
+              cursorColor: cursorPrefsRef.current.color,
+              cursorStyle: cursorPrefsRef.current.style,
+              defaultRole,
+              activeFile: activeTab && !isSpecialTab(activeTab) ? activeTab : null,
+              files: syncedFiles,
+            })
+          );
+        },
+        collabServerUrlRef.current,
+        ''
       );
-    }, '');
-  }, [ensureCollabSocket, collabClientKey]);
+    },
+    [activeWs, activeTab, ensureCollabSocket, collabClientKey, stopP2pHostBridge]
+  );
+
+  const handleJoinSession = React.useCallback(
+    (
+      code: string,
+      password?: string,
+      inviteToken?: string,
+      serverOverride?: string,
+      p2pOverride?: string
+    ) => {
+      const clean = code.trim().toUpperCase();
+      if (!clean) return;
+      setCollabError(null);
+      setKnockingState(null);
+      stopP2pHostBridge();
+      const targetServer = serverOverride !== undefined ? serverOverride : collabServerUrlRef.current;
+      const targetP2p = p2pOverride || '';
+      ensureCollabSocket(
+        (ws) => {
+          ws.send(
+            JSON.stringify({
+              type: 'room:join',
+              code: clean,
+              name: collabNameRef.current,
+              clientKey: collabClientKey,
+              cursorColor: cursorPrefsRef.current.color,
+              cursorStyle: cursorPrefsRef.current.style,
+              ...(password ? { password } : {}),
+              ...(inviteToken ? { inviteToken } : {}),
+            })
+          );
+        },
+        targetServer,
+        targetP2p
+      );
+    },
+    [ensureCollabSocket, collabClientKey, stopP2pHostBridge]
+  );
+
+  const handleReopenSession = React.useCallback(
+    (code: string) => {
+      const clean = code.trim().toUpperCase();
+      if (!clean) return;
+      setCollabError(null);
+      activeP2pTargetRef.current = '';
+      stopP2pHostBridge();
+      if (!collabServerUrlRef.current) {
+        const bridge = new P2pHostBridge(getCollabWsUrl(''), (state, id) => {
+          setP2pStatus(state);
+          setP2pPeerId(id);
+        });
+        p2pBridgeRef.current = bridge;
+        bridge.start().catch(() => {});
+      }
+      ensureCollabSocket(
+        (ws) => {
+          ws.send(
+            JSON.stringify({
+              type: 'room:reopen',
+              code: clean,
+              name: collabNameRef.current,
+              clientKey: collabClientKey,
+              cursorColor: cursorPrefsRef.current.color,
+              cursorStyle: cursorPrefsRef.current.style,
+            })
+          );
+        },
+        collabServerUrlRef.current,
+        ''
+      );
+    },
+    [ensureCollabSocket, collabClientKey, stopP2pHostBridge]
+  );
 
   const handleLeaveSession = React.useCallback(() => {
     intentionalCloseRef.current = true;
@@ -1635,13 +1808,15 @@ export default function App() {
     setHiddenCursorIds([]);
     setUnreadChat(0);
     lastRoomCodeRef.current = null;
+    activeP2pTargetRef.current = '';
+    stopP2pHostBridge();
     collabWsRef.current?.close();
     collabWsRef.current = null;
     collabWsUrlRef.current = '';
     activeCollabServerRef.current = collabServerUrlRef.current;
     setActiveCollabServer(collabServerUrlRef.current);
     setCollabConn('idle');
-  }, [sendCollab]);
+  }, [sendCollab, stopP2pHostBridge]);
 
   const handleEndSession = React.useCallback(() => {
     intentionalCloseRef.current = true;
@@ -1652,24 +1827,51 @@ export default function App() {
     setHiddenCursorIds([]);
     setUnreadChat(0);
     lastRoomCodeRef.current = null;
+    activeP2pTargetRef.current = '';
+    stopP2pHostBridge();
     collabWsRef.current?.close();
     collabWsRef.current = null;
     collabWsUrlRef.current = '';
     activeCollabServerRef.current = collabServerUrlRef.current;
     setActiveCollabServer(collabServerUrlRef.current);
     setCollabConn('idle');
-  }, [sendCollab]);
+  }, [sendCollab, stopP2pHostBridge]);
 
-  // Auto-join collaboration room if URL includes ?collab=CODE (preserving invite token & relay server if present)
+  // Auto-join collaboration room from URL query or live desktop helium:// deep link (no reload)
   React.useEffect(() => {
     const urlCode = getUrlCollabCode();
     const urlToken = getUrlCollabToken();
     const urlServer = getUrlCollabServer();
+    const urlP2p = getUrlCollabP2p();
     if (urlCode) {
       setSidebarView('collab');
       setSidebarOpen(true);
-      handleJoinSession(urlCode, undefined, urlToken || undefined, urlServer || undefined);
+      handleJoinSession(
+        urlCode,
+        undefined,
+        urlToken || undefined,
+        urlServer || undefined,
+        urlP2p || undefined
+      );
     }
+    const desktop = getHeliumDesktop();
+    if (!desktop?.onDeepLink) return;
+    return desktop.onDeepLink((rawUrl) => {
+      const code = extractRoomCode(rawUrl);
+      if (!code) return;
+      const token = extractInviteToken(rawUrl);
+      const server = extractInviteServer(rawUrl);
+      const p2p = extractInviteP2p(rawUrl);
+      setSidebarView('collab');
+      setSidebarOpen(true);
+      handleJoinSession(
+        code,
+        undefined,
+        token || undefined,
+        server || undefined,
+        p2p || undefined
+      );
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1886,32 +2088,82 @@ export default function App() {
     [appendLog]
   );
 
-  const handleOpenWorkspace = (id: string) => {
-    const target = workspaces.find((w) => w.id === id);
-    if (!target) return;
-    setActiveWsId(id);
-    setSidebarView('explorer');
-    setSidebarOpen(true);
-    setDiagnostics([]);
+  const handleOpenWorkspace = React.useCallback(
+    (id: string) => {
+      const target = workspaces.find((w) => w.id === id);
+      if (!target) return;
+      setActiveWsId(id);
+      setSidebarView('explorer');
+      setSidebarOpen(true);
+      setDiagnostics([]);
+      setSplitPath(null);
+      const starter =
+        target.files.find((f) => f.path === 'README.md')?.path ??
+        target.files.find((f) => f.path === 'package.json')?.path ??
+        target.files.find((f) => f.path === 'app.json')?.path ??
+        target.files.find((f) => !f.binaryBase64)?.path ??
+        '';
+      setOpenTabs(starter ? [starter] : []);
+      setActiveTab(starter);
+    },
+    [workspaces]
+  );
+
+  const handleCloseWorkspace = React.useCallback(() => {
+    setActiveWsId('');
+    setOpenTabs((prev) => prev.filter((t) => isSpecialTab(t)));
+    setActiveTab((prev) => (isSpecialTab(prev) ? prev : ''));
     setSplitPath(null);
-    const starter = target.files.find((f) => f.path === 'app.json')?.path ?? target.files[0]?.path;
-    if (starter) openFileTab(starter);
-  };
+    setDiagnostics([]);
+    setEmptyFolders([]);
+    setNewEntryMode(null);
+  }, []);
+
+  const handleRenameWorkspace = React.useCallback(
+    (id: string, rawName: string) => {
+      const cleanName =
+        rawName
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 32) || '';
+      if (!cleanName) return;
+      const target = workspaces.find((w) => w.id === id);
+      if (!target || target.name === cleanName) return;
+      setWorkspaces((prev) =>
+        prev.map((w) => (w.id === id ? { ...w, name: cleanName, lastOpened: Date.now() } : w))
+      );
+      fetch(`/api/workspaces/${encodeURIComponent(target.name)}`, { method: 'DELETE' }).catch(() => {});
+      target.files.forEach((f) => syncFileToDisk(cleanName, f));
+      appendLog('info', `Renamed project "${target.name}" → "${cleanName}".`);
+    },
+    [workspaces, appendLog]
+  );
 
   const handleDeleteWorkspace = (id: string) => {
     const target = workspaces.find((w) => w.id === id);
-    if (target) {
-      fetch(`/api/workspaces/${encodeURIComponent(target.name)}`, { method: 'DELETE' }).catch(() => {});
-    }
-    setWorkspaces((prev) => {
-      const next = prev.filter((w) => w.id !== id);
-      if (activeWsId === id) {
-        setActiveWsId(next[0]?.id || '');
-        setActiveTab('');
-        setOpenTabs([]);
-        setSplitPath(null);
-      }
-      return next;
+    if (!target) return;
+    setPendingConfirm({
+      title: 'Delete Project',
+      message: `Permanently delete project "${target.name}"?`,
+      detail: `${target.files.length} file${target.files.length === 1 ? '' : 's'} in this workspace will be removed.`,
+      confirmLabel: 'Delete Project',
+      danger: true,
+      onConfirm: () => {
+        setPendingConfirm(null);
+        fetch(`/api/workspaces/${encodeURIComponent(target.name)}`, { method: 'DELETE' }).catch(() => {});
+        setWorkspaces((prev) => {
+          const next = prev.filter((w) => w.id !== id);
+          if (activeWsId === id) {
+            setActiveWsId(next[0]?.id || '');
+            setActiveTab('');
+            setOpenTabs([]);
+            setSplitPath(null);
+          }
+          return next;
+        });
+      },
     });
   };
 
@@ -2078,16 +2330,87 @@ export default function App() {
 
   const handleDeleteFile = (path: string) => {
     if (!activeWs) return;
-    updateActiveWs((ws) => ({ ...ws, files: ws.files.filter((f) => f.path !== path) }));
-    deleteFileFromDisk(activeWs.name, path);
-    if (collabRoomRef.current) sendCollab({ type: 'file:delete', path });
-    closeTab(path);
-    setArtifacts((prev) => {
-      const copy = { ...prev };
-      delete copy[path];
-      return copy;
+    const fileName = path.split('/').pop() || path;
+    setPendingConfirm({
+      title: 'Delete File',
+      message: `Are you sure you want to delete "${fileName}"?`,
+      detail: path !== fileName ? `Path: ${path}` : 'This file will be permanently removed from the workspace.',
+      confirmLabel: 'Delete File',
+      danger: true,
+      onConfirm: () => {
+        setPendingConfirm(null);
+        updateActiveWs((ws) => ({ ...ws, files: ws.files.filter((f) => f.path !== path) }));
+        deleteFileFromDisk(activeWs.name, path);
+        if (collabRoomRef.current) sendCollab({ type: 'file:delete', path });
+        closeTab(path);
+        setArtifacts((prev) => {
+          const copy = { ...prev };
+          delete copy[path];
+          return copy;
+        });
+        setTimeout(refreshGitStatus, 180);
+      },
     });
+  };
+
+  const handleRenameFolder = (oldDir: string, newDir: string) => {
+    if (!activeWs) return;
+    const cleanOld = oldDir.replace(/^\/+|\/+$/g, '');
+    const cleanNew = newDir.replace(/^\/+|\/+$/g, '');
+    if (!cleanOld || !cleanNew || cleanOld === cleanNew) return;
+    const prefix = `${cleanOld}/`;
+    const affected = activeWs.files.filter((f) => f.path.startsWith(prefix));
+    updateActiveWs((ws) => ({
+      ...ws,
+      files: ws.files.map((f) =>
+        f.path.startsWith(prefix) ? { ...f, path: `${cleanNew}/${f.path.slice(prefix.length)}`, updatedAt: Date.now() } : f
+      ),
+    }));
+    setEmptyFolders((prev) =>
+      prev.map((ef) => (ef === cleanOld ? cleanNew : ef.startsWith(prefix) ? `${cleanNew}/${ef.slice(prefix.length)}` : ef))
+    );
+    setOpenTabs((prev) => prev.map((t) => (t.startsWith(prefix) ? `${cleanNew}/${t.slice(prefix.length)}` : t)));
+    if (activeTab.startsWith(prefix)) setActiveTab(`${cleanNew}/${activeTab.slice(prefix.length)}`);
+    if (splitPath && splitPath.startsWith(prefix)) setSplitPath(`${cleanNew}/${splitPath.slice(prefix.length)}`);
+    affected.forEach((f) => {
+      fetch(`/api/workspaces/${encodeURIComponent(safeWsName)}/rename`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldPath: f.path, newPath: `${cleanNew}/${f.path.slice(prefix.length)}` }),
+      }).catch(() => {});
+    });
+    appendLog('info', `Renamed folder ${cleanOld} → ${cleanNew}`);
     setTimeout(refreshGitStatus, 180);
+  };
+
+  const handleDeleteFolder = (dirPath: string) => {
+    if (!activeWs) return;
+    const cleanDir = dirPath.replace(/^\/+|\/+$/g, '');
+    if (!cleanDir) return;
+    const prefix = `${cleanDir}/`;
+    const toRemove = activeWs.files.filter((f) => f.path.startsWith(prefix));
+    setPendingConfirm({
+      title: 'Delete Folder',
+      message: `Delete folder "${cleanDir}"${toRemove.length > 0 ? ` and all ${toRemove.length} file${toRemove.length === 1 ? '' : 's'} inside it` : ''}?`,
+      detail: 'All nested files and subfolders inside this directory will be deleted permanently.',
+      confirmLabel: 'Delete Folder',
+      danger: true,
+      onConfirm: () => {
+        setPendingConfirm(null);
+        updateActiveWs((ws) => ({
+          ...ws,
+          files: ws.files.filter((f) => !f.path.startsWith(prefix)),
+        }));
+        setEmptyFolders((prev) => prev.filter((ef) => ef !== cleanDir && !ef.startsWith(prefix)));
+        for (const f of toRemove) {
+          deleteFileFromDisk(activeWs.name, f.path);
+          if (collabRoomRef.current) sendCollab({ type: 'file:delete', path: f.path });
+          closeTab(f.path);
+        }
+        appendLog('info', `Removed folder ${cleanDir}`);
+        setTimeout(refreshGitStatus, 180);
+      },
+    });
   };
 
   const handleSaveBinaryToWorkspace = (path: string, bytes: Uint8Array, mime: string) => {
@@ -2256,35 +2579,202 @@ export default function App() {
     appendLog('info', `Theme switched to ${label}`);
   }, [extensionThemes, settings.theme, updateSetting, appendLog]);
 
+  const importFolderAsProject = React.useCallback(
+    (folderName: string, importedFiles: WorkspaceFile[]) => {
+      if (importedFiles.length === 0) {
+        appendLog('warn', 'Selected folder had no readable files.');
+        return;
+      }
+      const cleanName =
+        folderName
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 32) || `project-${workspaces.length + 1}`;
+      const ws: ProjectWorkspace = {
+        id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: cleanName,
+        template: 'custom',
+        files: importedFiles,
+        lastOpened: Date.now(),
+      };
+      setWorkspaces((prev) => [ws, ...prev]);
+      setActiveWsId(ws.id);
+      setSidebarView('explorer');
+      setSidebarOpen(true);
+      setDiagnostics([]);
+      setSplitPath(null);
+      ws.files.forEach((f) => syncFileToDisk(ws.name, f));
+      const starter =
+        ws.files.find((f) => /^readme\.md$/i.test(f.path))?.path ??
+        ws.files.find((f) => f.path === 'package.json')?.path ??
+        ws.files.find((f) => f.path === 'index.html')?.path ??
+        ws.files.find((f) => !f.binaryBase64)?.path ??
+        '';
+      setOpenTabs(starter ? [starter] : []);
+      setActiveTab(starter);
+      appendLog('ok', `Opened folder "${ws.name}" (${ws.files.length} files).`);
+      setTimeout(refreshGitStatus, 250);
+    },
+    [workspaces.length, appendLog, refreshGitStatus]
+  );
+
+  const handleOpenFolderFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const rawFiles = Array.from(fileList);
+    const firstRel = (rawFiles[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const rootFolderName = firstRel.includes('/') ? firstRel.split('/')[0] : `folder-${workspaces.length + 1}`;
+    const collected: WorkspaceFile[] = [];
+    const now = Date.now();
+
+    for (const file of rawFiles) {
+      if (collected.length >= 250) break;
+      const relRaw = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      const rel = relRaw.includes('/') ? relRaw.split('/').slice(1).join('/') : relRaw;
+      if (!rel || /(^|\/)(node_modules|\.git|\.next|dist-server|build)(\/|$)/.test(rel) || rel.endsWith('.DS_Store')) {
+        continue;
+      }
+      const isBin = /\.(erf|irf|wpd|res|ico|png|jpg|jpeg|webp|gif|bmp|wav|mp3|pdf|zip|woff2?|ttf|wasm)$/i.test(file.name);
+      if (isBin) {
+        if (file.size > 1_048_576) continue;
+        const buf = await file.arrayBuffer();
+        collected.push({
+          path: rel,
+          content: '',
+          savedContent: '',
+          binaryBase64: bytesToBase64(new Uint8Array(buf)),
+          mime: file.type || 'application/octet-stream',
+          updatedAt: now,
+        });
+      } else {
+        if (file.size > 2_000_000) continue;
+        const text = await file.text();
+        collected.push({ path: rel, content: text, savedContent: text, updatedAt: now });
+      }
+    }
+
+    importFolderAsProject(rootFolderName, collected);
+  };
+
+  const handleOpenFolderPicker = React.useCallback(async () => {
+    const picker = (window as unknown as { showDirectoryPicker?: (opts?: { mode?: string }) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
+    if (typeof picker === 'function') {
+      try {
+        const dirHandle = await picker({ mode: 'read' });
+        const collected: WorkspaceFile[] = [];
+        const now = Date.now();
+        const walkDir = async (handle: FileSystemDirectoryHandle, prefix: string) => {
+          if (collected.length >= 250) return;
+          const entries = (handle as FileSystemDirectoryHandle & {
+            values: () => AsyncIterable<FileSystemHandle>;
+          }).values();
+          for await (const entry of entries) {
+            if (collected.length >= 250) break;
+            if (entry.kind === 'directory') {
+              if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.next') continue;
+              await walkDir(entry as FileSystemDirectoryHandle, prefix ? `${prefix}/${entry.name}` : entry.name);
+            } else if (entry.kind === 'file') {
+              if (entry.name === '.DS_Store') continue;
+              const file = await (entry as FileSystemFileHandle).getFile();
+              const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+              const isBin = /\.(erf|irf|wpd|res|ico|png|jpg|jpeg|webp|gif|bmp|wav|mp3|pdf|zip|woff2?|ttf|wasm)$/i.test(file.name);
+              if (isBin) {
+                if (file.size > 1_048_576) continue;
+                const buf = await file.arrayBuffer();
+                collected.push({
+                  path: rel,
+                  content: '',
+                  savedContent: '',
+                  binaryBase64: bytesToBase64(new Uint8Array(buf)),
+                  mime: file.type || 'application/octet-stream',
+                  updatedAt: now,
+                });
+              } else {
+                if (file.size > 2_000_000) continue;
+                const text = await file.text();
+                collected.push({ path: rel, content: text, savedContent: text, updatedAt: now });
+              }
+            }
+          }
+        };
+        await walkDir(dirHandle, '');
+        importFolderAsProject(dirHandle.name, collected);
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        // Fall through to webkitdirectory input in iframes / restricted contexts
+      }
+    }
+    folderInputRef.current?.click();
+  }, [importFolderAsProject]);
+
   const handleImportFiles = async (fileList: FileList | null) => {
-    if (!fileList || !activeWs) return;
+    if (!fileList || fileList.length === 0) return;
+    let targetWs = activeWs;
+    if (!targetWs) {
+      const idx = workspaces.length + 1;
+      const ws: ProjectWorkspace = {
+        id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: `project-${idx}`,
+        template: 'custom',
+        files: [],
+        lastOpened: Date.now(),
+      };
+      setWorkspaces((prev) => [ws, ...prev]);
+      setActiveWsId(ws.id);
+      targetWs = ws;
+    }
+    const targetName = targetWs.name;
+    const targetId = targetWs.id;
+    const importedEntries: WorkspaceFile[] = [];
     for (const file of Array.from(fileList)) {
       if (/\.(erf|irf|wpd|res|ico|png|jpg|jpeg|webp|gif|bmp|wav)$/i.test(file.name)) {
-        handleSaveBinaryToWorkspace(file.name, new Uint8Array(await file.arrayBuffer()), file.type || 'application/octet-stream');
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const entry: WorkspaceFile = {
+          path: file.name,
+          content: '',
+          savedContent: '',
+          binaryBase64: bytesToBase64(bytes),
+          mime: file.type || 'application/octet-stream',
+          updatedAt: Date.now(),
+        };
+        importedEntries.push(entry);
+        syncFileToDisk(targetName, entry);
       } else {
         const text = await file.text();
         const entry: WorkspaceFile = { path: file.name, content: text, savedContent: text, updatedAt: Date.now() };
-        updateActiveWs((ws) => ({
-          ...ws,
-          files: ws.files.some((f) => f.path === file.name) ? ws.files.map((f) => (f.path === file.name ? entry : f)) : [...ws.files, entry],
-        }));
-        syncFileToDisk(activeWs.name, entry);
-        openFileTab(file.name);
+        importedEntries.push(entry);
+        syncFileToDisk(targetName, entry);
       }
+    }
+    if (importedEntries.length > 0) {
+      setWorkspaces((prev) =>
+        prev.map((ws) => {
+          if (ws.id !== targetId) return ws;
+          const map = new Map(ws.files.map((f) => [f.path, f]));
+          for (const e of importedEntries) map.set(e.path, e);
+          return { ...ws, files: Array.from(map.values()) };
+        })
+      );
+      const firstOpenable = importedEntries.find((e) => !e.binaryBase64);
+      if (firstOpenable) openFileTab(firstOpenable.path);
+      appendLog('ok', `Imported ${importedEntries.length} file${importedEntries.length === 1 ? '' : 's'} into "${targetName}".`);
     }
     setTimeout(refreshGitStatus, 200);
   };
 
-  const handleExportProjectZip = () => {
-    if (!activeWs) return;
+  const handleExportProjectZip = (targetWsId?: string) => {
+    const ws = targetWsId ? workspaces.find((w) => w.id === targetWsId) ?? activeWs : activeWs;
+    if (!ws) return;
     const enc = new TextEncoder();
-    const entries = activeWs.files.map((f) => ({
-      path: `${activeWs.name}/${f.path}`,
+    const entries = ws.files.map((f) => ({
+      path: `${ws.name}/${f.path}`,
       data: f.binaryBase64 ? base64ToBytes(f.binaryBase64) : enc.encode(f.content),
     }));
     const zip = buildZipArchive(entries);
-    downloadBytes(zip, `${activeWs.name}.zip`, 'application/zip');
-    appendLog('ok', `Exported ${activeWs.name}.zip (${formatBytes(zip.length)}).`);
+    downloadBytes(zip, `${ws.name}.zip`, 'application/zip');
+    appendLog('ok', `Exported ${ws.name}.zip (${formatBytes(zip.length)}).`);
   };
 
   const handleStopTerminalCommand = React.useCallback(() => {
@@ -2581,7 +3071,9 @@ export default function App() {
       }));
     }
     const items: PaletteItem[] = [
+      { id: 'open-folder', label: 'File: Open Folder...', action: () => handleOpenFolderPicker() },
       { id: 'new-project', label: 'Helium: New Blank Project', action: () => handleCreateBlankWorkspace() },
+      { id: 'close-folder', label: 'File: Close Folder', action: () => handleCloseWorkspace() },
       { id: 'welcome', label: 'Helium: Open Welcome & Setup', action: () => openSpecialTab('home') },
       { id: 'new-basic', label: 'Cyrin SDK: New Basic App', action: () => handleCreateFromTemplate('basic') },
       { id: 'new-canvas', label: 'Cyrin SDK: New Canvas App', action: () => handleCreateFromTemplate('canvas') },
@@ -2612,7 +3104,7 @@ export default function App() {
       { id: 'img', label: 'Helium: Image & Audio Studio', action: () => openSpecialTab('images') },
       { id: 'insp', label: 'Helium: Binary Inspector', action: () => openSpecialTab('inspector') },
       { id: 'sdk', label: 'Helium: Open SDK Reference', action: () => openSpecialTab('sdk') },
-      { id: 'releases', label: 'Helium: Releases & Check for Updates', action: () => openSpecialTab('releases') },
+      { id: 'releases', label: 'Helium: Check for Updates', action: () => openSpecialTab('releases') },
       { id: 'ext', label: 'Helium: Desktop & VS Code Extension Kit', action: () => openSpecialTab('extension') },
       { id: 'zip', label: 'File: Export Workspace .zip', action: handleExportProjectZip },
       { id: 'save-all', label: 'File: Save All', hint: keybindings['file.saveAll'], action: handleSaveAll },
@@ -2703,11 +3195,13 @@ export default function App() {
 
   const menus: Record<string, Array<{ label: string; hint?: string; action: () => void }>> = {
     File: [
-      { label: 'New Blank Project', action: () => handleCreateBlankWorkspace() },
+      { label: 'Open Folder...', action: () => handleOpenFolderPicker() },
+      { label: 'New Project', action: () => handleCreateBlankWorkspace() },
+      { label: 'Close Folder', action: () => handleCloseWorkspace() },
       { label: 'Import Files...', action: () => importInputRef.current?.click() },
       { label: 'Save', hint: keybindings['file.save'], action: () => handleSaveFile() },
       { label: 'Save All', hint: keybindings['file.saveAll'], action: handleSaveAll },
-      { label: 'Export Workspace .zip', action: handleExportProjectZip },
+      { label: 'Export Workspace .zip', action: () => handleExportProjectZip() },
       { label: 'Cyrin SDK: New Basic App', action: () => handleCreateFromTemplate('basic') },
       { label: 'Cyrin SDK: New Canvas App', action: () => handleCreateFromTemplate('canvas') },
       { label: 'Cyrin SDK: New Browser App', action: () => handleCreateFromTemplate('browser') },
@@ -2745,7 +3239,7 @@ export default function App() {
     ],
     Help: [
       { label: 'MCP Servers & Permissions', action: () => openSpecialTab('mcp') },
-      { label: 'Check for Updates / Releases', action: () => openSpecialTab('releases') },
+      { label: 'Check for Updates', action: () => openSpecialTab('releases') },
       { label: 'Keyboard Shortcuts', action: () => openSpecialTab('keybindings') },
       { label: 'Cyrin SDK Documentation', action: () => openSpecialTab('sdk') },
       { label: 'Desktop & VS Code Kit', action: () => openSpecialTab('extension') },
@@ -2862,7 +3356,7 @@ export default function App() {
     if (id === SPECIAL_TABS.inspector) return 'Binary Inspector';
     if (id === SPECIAL_TABS.sdk) return 'SDK Docs';
     if (id === SPECIAL_TABS.extension) return 'Desktop & Extension Kit';
-    if (id === SPECIAL_TABS.releases) return 'Releases';
+    if (id === SPECIAL_TABS.releases) return 'Updates';
     if (id === SPECIAL_TABS.settings) return 'Settings';
     if (id === SPECIAL_TABS.keybindings) return 'Keyboard Shortcuts';
     if (id === SPECIAL_TABS.mcp) return 'MCP';
@@ -2891,7 +3385,18 @@ export default function App() {
       onClick={() => openMenu && setOpenMenu(null)}
     >
       {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
-      <input ref={importInputRef} type="file" multiple className="hidden" onChange={(e) => handleImportFiles(e.target.files)} />
+      <input ref={importInputRef} type="file" multiple className="hidden" onChange={(e) => { handleImportFiles(e.target.files); e.target.value = ''; }} />
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+        onChange={(e) => {
+          handleOpenFolderFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
 
       {/* 35px Title Bar */}
       <header className="h-[35px] shrink-0 px-2 flex items-center justify-between gap-4 bg-[#181818] border-b border-[#2B2B2B] z-40">
@@ -2997,7 +3502,7 @@ export default function App() {
               else { setSidebarView('collab'); setSidebarOpen(true); setUnreadChat(0); }
             }}
           />
-          <ActivityIcon icon={<Tag className="w-[21px] h-[21px]" strokeWidth={1.6} />} title="Releases & Updates" active={activeTab === SPECIAL_TABS.releases} onClick={() => openSpecialTab('releases')} />
+          <ActivityIcon icon={<Tag className="w-[21px] h-[21px]" strokeWidth={1.6} />} title="Updates" active={activeTab === SPECIAL_TABS.releases} onClick={() => openSpecialTab('releases')} />
 
           {/* Dynamic Activity Bar icons contributed by installed extensions (e.g. Cline) */}
           {extensionViewContainers
@@ -3057,87 +3562,63 @@ export default function App() {
         {sidebarOpen && (
           <aside className={`order-2 shrink-0 bg-[#181818] border-r border-[#2B2B2B] flex flex-col overflow-hidden ${sidebarView === 'extView' ? 'w-[350px]' : 'w-[252px]'}`}>
             {sidebarView === 'explorer' && (
-              <>
-                <div className="px-4 h-[35px] flex items-center justify-between text-[11px] font-medium tracking-wide text-[#BBBBBB] shrink-0">
-                  <span>EXPLORER</span>
-                  <div className="flex items-center gap-0.5">
-                    <button type="button" onClick={() => { setNewEntryMode('file'); setNewEntryName(''); }} title="New File" className="p-1 hover:bg-[#2A2D2E] text-[#CCCCCC] cursor-pointer"><FilePlus className="w-3.5 h-3.5" /></button>
-                    <button type="button" onClick={() => { setNewEntryMode('folder'); setNewEntryName(''); }} title="New Folder" className="p-1 hover:bg-[#2A2D2E] text-[#CCCCCC] cursor-pointer"><FolderPlus className="w-3.5 h-3.5" /></button>
-                    <button type="button" onClick={() => importInputRef.current?.click()} title="Import Files" className="p-1 hover:bg-[#2A2D2E] text-[#CCCCCC] cursor-pointer"><Upload className="w-3.5 h-3.5" /></button>
-                    <button type="button" onClick={handleExportProjectZip} title="Export .zip" className="p-1 hover:bg-[#2A2D2E] text-[#CCCCCC] cursor-pointer"><Download className="w-3.5 h-3.5" /></button>
-                  </div>
-                </div>
-                <div className="px-3 py-1 bg-[#222222] text-[11px] font-semibold tracking-wide text-[#E6E6E6] flex items-center gap-1.5 border-y border-[#2B2B2B]">
-                  <FolderOpen className="w-3.5 h-3.5 text-[#CCCCCC]" />
-                  <span className="truncate">{activeWs ? activeWs.name.toUpperCase() : 'WORKSPACE'}</span>
-                </div>
-                {newEntryMode && (
-                  <form onSubmit={(e) => { e.preventDefault(); handleCreateEntry(newEntryName, newEntryMode); }} className="p-2 border-b border-[#2B2B2B]">
-                    <input
-                      autoFocus
-                      type="text"
-                      value={newEntryName}
-                      onChange={(e) => setNewEntryName(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Escape') setNewEntryMode(null); }}
-                      placeholder={newEntryMode === 'folder' ? 'src/components' : 'src/main.ts'}
-                      className="w-full px-2 py-1 bg-[#313131] border border-[#0078D4] outline-none text-xs font-mono text-white"
-                    />
-                  </form>
-                )}
-                <div className="flex-1 overflow-y-auto">
-                  {!activeWs ? (
-                    <div className="p-4 text-xs text-[#9D9D9D] space-y-2.5">
-                      <p>No project open yet.</p>
-                      <button type="button" onClick={() => handleCreateBlankWorkspace()} className="w-full py-1.5 px-3 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-xs font-medium cursor-pointer">
-                        New Project
-                      </button>
-                      <button type="button" onClick={() => importInputRef.current?.click()} className="w-full py-1.5 px-3 bg-[#313131] hover:bg-[#3E3E42] text-[#CCCCCC] text-xs cursor-pointer">
-                        Import Files
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openSpecialTab('home')}
-                        className="w-full py-1.5 px-3 bg-transparent hover:bg-[#2A2D2E] border border-[#2B2B2B] text-[#9D9D9D] hover:text-white text-xs cursor-pointer"
-                      >
-                        Welcome &amp; Setup
-                      </button>
-                      <p className="pt-2 border-t border-[#2B2B2B] text-[11px] text-[#7E8796] leading-relaxed">
-                        Looking for Cyrin OS starters?{' '}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSidebarView('packages');
-                            setSidebarOpen(true);
-                          }}
-                          className="text-[#56A8FF] hover:underline cursor-pointer"
-                        >
-                          Open Packages &amp; SDK
-                        </button>
-                        .
-                      </p>
-                    </div>
-                  ) : (
-                    <FileTree
-                      files={activeWs.files}
-                      emptyFolders={emptyFolders}
-                      activePath={activeTab}
-                      gitStatuses={gitStatusMap}
-                      onOpenFile={openFileTab}
-                      onOpenToSide={(p) => {
-                        if (!openTabs.includes(p)) setOpenTabs((prev) => [...prev, p]);
-                        setSplitPath(p);
-                      }}
-                      onPreviewFile={openPreviewTab}
-                      onCreateFileIn={(dir) => { setNewEntryMode('file'); setNewEntryName(`${dir}/`); }}
-                      onCreateFolderIn={(dir) => { setNewEntryMode('folder'); setNewEntryName(`${dir}/`); }}
-                      onRenamePath={handleRenamePath}
-                      onDuplicateFile={handleDuplicateFile}
-                      onDeleteFile={handleDeleteFile}
-                      onDropEntries={handleDropEntries}
-                    />
-                  )}
-                </div>
-              </>
+              <ExplorerSidebar
+                workspaces={workspaces}
+                activeWs={activeWs}
+                emptyFolders={emptyFolders}
+                activeTab={activeTab}
+                openEditors={openTabs.map((id) => {
+                  const file = activeWs?.files.find((f) => f.path === id);
+                  const dirty = Boolean(file && !file.binaryBase64 && file.content !== file.savedContent);
+                  const isSpec = isSpecialTab(id);
+                  const slash = id.lastIndexOf('/');
+                  return {
+                    id,
+                    label: isSpec ? tabTitle(id) : slash >= 0 ? id.slice(slash + 1) : id,
+                    subLabel: !isSpec && slash > 0 ? id.slice(0, slash) : undefined,
+                    dirty,
+                    isSpecial: isSpec,
+                  };
+                })}
+                gitStatuses={gitStatusMap}
+                newEntryMode={newEntryMode}
+                newEntryName={newEntryName}
+                onSetNewEntryMode={setNewEntryMode}
+                onSetNewEntryName={setNewEntryName}
+                onCreateEntry={handleCreateEntry}
+                onOpenFile={openFileTab}
+                onOpenToSide={(p) => {
+                  if (!openTabs.includes(p)) setOpenTabs((prev) => [...prev, p]);
+                  setSplitPath(p);
+                }}
+                onPreviewFile={openPreviewTab}
+                onCloseTab={closeTab}
+                onCloseAllTabs={() => {
+                  setOpenTabs([]);
+                  setActiveTab('');
+                  setSplitPath(null);
+                }}
+                onSaveAll={handleSaveAll}
+                onRenamePath={handleRenamePath}
+                onRenameFolder={handleRenameFolder}
+                onDuplicateFile={handleDuplicateFile}
+                onDeleteFile={handleDeleteFile}
+                onDeleteFolder={handleDeleteFolder}
+                onDropEntries={handleDropEntries}
+                onCreateProject={(customName) => handleCreateBlankWorkspace(customName)}
+                onOpenWorkspace={handleOpenWorkspace}
+                onCloseWorkspace={handleCloseWorkspace}
+                onRenameWorkspace={handleRenameWorkspace}
+                onDeleteWorkspace={handleDeleteWorkspace}
+                onOpenFolder={handleOpenFolderPicker}
+                onImportFiles={() => importInputRef.current?.click()}
+                onExportZip={handleExportProjectZip}
+                onOpenWelcome={() => openSpecialTab('home')}
+                onOpenPackages={() => {
+                  setSidebarView('packages');
+                  setSidebarOpen(true);
+                }}
+              />
             )}
 
             {sidebarView === 'search' && (
@@ -3190,6 +3671,8 @@ export default function App() {
                 onJoinSession={handleJoinSession}
                 collabServerUrl={collabRoom ? activeCollabServer : collabServerUrl}
                 onChangeCollabServerUrl={handleChangeCollabServerUrl}
+                p2pPeerId={p2pPeerId}
+                p2pStatus={p2pStatus}
                 onLeaveSession={handleLeaveSession}
                 onEndSession={handleEndSession}
                 onWatchMember={(id) => {
@@ -3610,11 +4093,13 @@ export default function App() {
           {/* Active Editor Viewport (with optional split pane) */}
           <div className="flex-1 min-h-0 flex overflow-hidden select-text">
             <div className="flex-1 min-w-0 h-full overflow-hidden">
+              <ErrorBoundary compact resetKey={activeTab}>
               {activeTab === SPECIAL_TABS.home ? (
                 <WelcomeView
                   workspaces={workspaces}
                   activeWorkspaceId={activeWs?.id ?? null}
                   onCreateBlankWorkspace={() => handleCreateBlankWorkspace()}
+                  onOpenFolder={handleOpenFolderPicker}
                   onOpenWorkspace={handleOpenWorkspace}
                   onDeleteWorkspace={handleDeleteWorkspace}
                   onImportFiles={() => importInputRef.current?.click()}
@@ -3659,8 +4144,8 @@ export default function App() {
               ) : activeTab === SPECIAL_TABS.releases ? (
                 <ReleasesView
                   currentVersion={currentVersion}
-                  releaseRepo={releaseRepo}
                   autoCheckUpdates={autoCheckUpdates}
+                  autoDownloadUpdates={autoDownloadUpdates}
                   includePrereleases={includePrereleases}
                   desktopUpdateState={desktopUpdateState}
                   onSaveConfig={handleSaveReleaseConfig}
@@ -3681,8 +4166,34 @@ export default function App() {
                   workspaceName={activeWs?.name || null}
                   sessionStartedAt={sessionStartedAt}
                   onlineCount={collabRoom?.members.length || 1}
+                  currentVersion={currentVersion}
+                  autoCheckUpdates={autoCheckUpdates}
+                  autoDownloadUpdates={autoDownloadUpdates}
+                  includePrereleases={includePrereleases}
+                  desktopUpdateState={desktopUpdateState}
+                  updateTag={updateTag}
+                  onSaveUpdatePrefs={handleSaveReleaseConfig}
+                  onCheckUpdates={handleManualUpdateCheck}
+                  onDownloadUpdate={() => {
+                    getHeliumDesktop()?.downloadUpdate().catch(() => {});
+                  }}
+                  onRestartAndInstall={() => {
+                    getHeliumDesktop()?.quitAndInstall().catch(() => {});
+                  }}
                   onChange={updateSetting}
-                  onResetAll={() => setSettings({ ...DEFAULT_SETTINGS })}
+                  onResetAll={() =>
+                    setPendingConfirm({
+                      title: 'Reset All Settings',
+                      message: 'Reset all editor and workbench settings back to defaults?',
+                      detail: 'Your workspaces and files will not be affected.',
+                      confirmLabel: 'Reset Settings',
+                      danger: true,
+                      onConfirm: () => {
+                        setPendingConfirm(null);
+                        setSettings({ ...DEFAULT_SETTINGS });
+                      },
+                    })
+                  }
                   onOpenJson={handleOpenSettingsJson}
                   onOpenMcp={() => openSpecialTab('mcp')}
                   onOpenReleases={() => openSpecialTab('releases')}
@@ -3803,6 +4314,7 @@ export default function App() {
                   </div>
                 </div>
               )}
+              </ErrorBoundary>
             </div>
 
             {/* Optional Secondary Split Editor Pane */}
@@ -3996,6 +4508,17 @@ export default function App() {
       {paletteMode && (
         <CommandPalette mode={paletteMode} items={paletteItems} onClose={() => setPaletteMode(null)} />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || 'Confirm'}
+        message={pendingConfirm?.message || ''}
+        detail={pendingConfirm?.detail}
+        confirmLabel={pendingConfirm?.confirmLabel || 'Delete'}
+        danger={pendingConfirm?.danger ?? true}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => pendingConfirm?.onConfirm()}
+      />
 
       {extToast && (
         <div

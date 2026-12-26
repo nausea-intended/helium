@@ -9,6 +9,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmDialog';
 
 export interface MarketplaceExtension {
   id: string;
@@ -68,6 +69,7 @@ export const ExtensionsSidebar: React.FC<ExtensionsSidebarProps> = ({
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [pendingUninstall, setPendingUninstall] = React.useState<InstalledExtension | null>(null);
 
   const loadInstalled = React.useCallback(async () => {
     try {
@@ -444,7 +446,7 @@ export const ExtensionsSidebar: React.FC<ExtensionsSidebarProps> = ({
                   <button
                     type="button"
                     disabled={busyId === ext.id}
-                    onClick={() => handleUninstall(ext.id)}
+                    onClick={() => setPendingUninstall(ext)}
                     className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#313131] hover:bg-[#5A1D1D] text-[10px] text-[#CCCCCC] hover:text-white cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -456,6 +458,21 @@ export const ExtensionsSidebar: React.FC<ExtensionsSidebarProps> = ({
           })
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingUninstall)}
+        title="Remove Extension"
+        message={`Uninstall extension "${pendingUninstall?.displayName || pendingUninstall?.id || ''}"?`}
+        detail="Its themes, snippets, and commands will be deactivated immediately."
+        confirmLabel="Remove Extension"
+        danger
+        onCancel={() => setPendingUninstall(null)}
+        onConfirm={() => {
+          const target = pendingUninstall;
+          setPendingUninstall(null);
+          if (target) handleUninstall(target.id);
+        }}
+      />
     </div>
   );
 };

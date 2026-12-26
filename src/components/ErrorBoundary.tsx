@@ -1,15 +1,18 @@
 import React from 'react';
 import { HeliumLogo } from './HeliumLogo';
 
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+  compact?: boolean;
+  resetKey?: string | number;
+}
+
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
 }
 
-export class ErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
+export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { hasError: false, message: '' };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
@@ -17,6 +20,12 @@ export class ErrorBoundary extends React.Component<
       hasError: true,
       message: error?.message || 'An unexpected UI error occurred.',
     };
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps): void {
+    if (this.state.hasError && this.props.resetKey !== prevProps.resetKey) {
+      this.setState({ hasError: false, message: '' });
+    }
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
@@ -36,14 +45,24 @@ export class ErrorBoundary extends React.Component<
       return this.props.children;
     }
 
+    const containerClass = this.props.compact
+      ? 'h-full w-full bg-[#181818] text-[#CCCCCC] flex items-center justify-center p-6 select-none'
+      : 'h-screen w-screen bg-[#181818] text-[#CCCCCC] flex items-center justify-center p-6 select-none';
+
     return (
-      <div className="h-screen w-screen bg-[#181818] text-[#CCCCCC] flex items-center justify-center p-6 select-none">
+      <div className={containerClass}>
         <div className="w-full max-w-md bg-[#252526] border border-[#3C3C3C] p-6 space-y-4">
           <div className="flex items-center gap-3">
             <HeliumLogo className="w-8 h-8 shrink-0" />
             <div>
-              <h1 className="text-sm font-semibold text-white">Helium encountered an unexpected error</h1>
-              <p className="text-xs text-[#9D9D9D]">Reload the window to restore your workspace.</p>
+              <h1 className="text-sm font-semibold text-white">
+                {this.props.compact ? 'This view failed to render' : 'Helium encountered an unexpected error'}
+              </h1>
+              <p className="text-xs text-[#9D9D9D]">
+                {this.props.compact
+                  ? 'Switch to another tab, retry, or reload the window.'
+                  : 'Reload the window to restore your workspace.'}
+              </p>
             </div>
           </div>
 

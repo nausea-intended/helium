@@ -1,8 +1,8 @@
 import React from 'react';
-import { Braces, Check, Copy, Download, RotateCcw, Search } from 'lucide-react';
+import { Braces, Download, Loader2, RefreshCw, RotateCcw, RotateCw, Search } from 'lucide-react';
 import { HeliumLogo } from './HeliumLogo';
 import { ActivityPrefs, ActivityStatusMode, formatElapsed } from '../lib/collab';
-import { buildDiscordBridgeScript } from '../lib/discordBridge';
+import { DesktopUpdateState } from '../lib/releases';
 import { DEFAULT_SETTINGS, HeliumSettings } from '../lib/settings';
 import { BUILT_IN_THEMES, ExtractedTheme } from '../lib/themes';
 
@@ -17,6 +17,20 @@ interface SettingsViewProps {
   workspaceName: string | null;
   sessionStartedAt: number;
   onlineCount: number;
+  currentVersion?: string;
+  autoCheckUpdates?: boolean;
+  autoDownloadUpdates?: boolean;
+  includePrereleases?: boolean;
+  desktopUpdateState?: DesktopUpdateState | null;
+  updateTag?: string | null;
+  onSaveUpdatePrefs?: (next: {
+    autoCheckUpdates: boolean;
+    autoDownloadUpdates: boolean;
+    includePrereleases: boolean;
+  }) => Promise<void> | void;
+  onCheckUpdates?: () => Promise<void> | void;
+  onDownloadUpdate?: () => void;
+  onRestartAndInstall?: () => void;
   onChange: <K extends keyof HeliumSettings>(key: K, value: HeliumSettings[K]) => void;
   onResetAll: () => void;
   onOpenJson: () => void;
@@ -108,7 +122,7 @@ const CATEGORIES: Array<{ id: Category; label: string }> = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'activity', label: 'Activity & Presence' },
   { id: 'mcp', label: 'MCP Servers' },
-  { id: 'updates', label: 'Updates & Releases' },
+  { id: 'updates', label: 'Updates' },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -120,6 +134,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   workspaceName,
   sessionStartedAt,
   onlineCount,
+  currentVersion = '1.1.1',
+  autoCheckUpdates = true,
+  autoDownloadUpdates = true,
+  includePrereleases = false,
+  desktopUpdateState = null,
+  updateTag = null,
+  onSaveUpdatePrefs,
+  onCheckUpdates,
+  onDownloadUpdate,
+  onRestartAndInstall,
   onChange,
   onResetAll,
   onOpenJson,
@@ -129,8 +153,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [category, setCategory] = React.useState<Category>('common');
   const [query, setQuery] = React.useState('');
-  const [copiedPresence, setCopiedPresence] = React.useState(false);
-  const [copiedCommand, setCopiedCommand] = React.useState(false);
+  const [checkingUpdates, setCheckingUpdates] = React.useState(false);
   const [tickNow, setTickNow] = React.useState(() => Date.now());
 
   React.useEffect(() => {
@@ -352,108 +375,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                 </label>
               </div>
-
-              <div className="p-5 bg-[#252526] border border-[#2B2B2B] space-y-3 text-xs">
-                <div>
-                  <h2 className="text-sm font-medium text-white">Local Discord Rich Presence Bridge</h2>
-                  <p className="text-[11px] text-[#9D9D9D] mt-1 leading-relaxed">
-                    Browsers can&apos;t connect directly to Discord&apos;s desktop IPC pipe, so Helium exposes your live
-                    presence at the local endpoint below for a desktop helper or companion bridge.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 px-2.5 py-1.5 bg-[#1F1F1F] border border-[#3C3C3C] font-mono text-[11px] text-[#9CDCFE] truncate">
-                    http://127.0.0.1:3000/api/presence
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText('http://127.0.0.1:3000/api/presence');
-                      setCopiedPresence(true);
-                      window.setTimeout(() => setCopiedPresence(false), 1600);
-                    }}
-                    className="px-2.5 py-1.5 bg-[#313131] hover:bg-[#3E3E42] text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    {copiedPresence ? <Check className="w-3.5 h-3.5 text-[#89D185]" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedPresence ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-                <label className="block space-y-1">
-                  <span className="text-[#CCCCCC]">Optional Discord Application Client ID</span>
-                  <input
-                    type="text"
-                    value={activityPrefs.discordClientId}
-                    onChange={(e) =>
-                      onChangeActivityPrefs({
-                        ...activityPrefs,
-                        discordClientId: e.target.value.replace(/[^0-9]/g, '').slice(0, 24),
-                      })
-                    }
-                    placeholder="123456789012345678"
-                    className="w-full px-2.5 py-1.5 bg-[#313131] border border-[#3C3C3C] focus:border-[#0078D4] outline-none text-xs font-mono text-white"
-                  />
-                </label>
-
-                <div className="pt-2 border-t border-[#323234] space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[#CCCCCC] font-medium">Automatic Desktop Bridge (Zero Dependencies)</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const presenceUrl =
-                          typeof window !== 'undefined' && window.location?.origin
-                            ? `${window.location.origin}/api/presence`
-                            : 'http://127.0.0.1:3000/api/presence';
-                        const script = buildDiscordBridgeScript({
-                          clientId: activityPrefs.discordClientId,
-                          presenceUrl,
-                        });
-                        const blob = new Blob([script], { type: 'text/javascript;charset=utf-8' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = 'discord-rpc-bridge.mjs';
-                        document.body.appendChild(a);
-                        a.click();
-                        a.remove();
-                        URL.revokeObjectURL(url);
-                      }}
-                      className="px-3 py-1.5 bg-[#0078D4] hover:bg-[#1F8AD2] text-white inline-flex items-center gap-1.5 font-medium cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Download discord-rpc-bridge.mjs
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 px-2.5 py-1.5 bg-[#1F1F1F] border border-[#3C3C3C] font-mono text-[11px] text-[#CE9178] truncate">
-                      {activityPrefs.discordClientId
-                        ? 'node discord-rpc-bridge.mjs'
-                        : 'DISCORD_CLIENT_ID=YOUR_APP_ID node discord-rpc-bridge.mjs'}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cmd = activityPrefs.discordClientId
-                          ? 'node discord-rpc-bridge.mjs'
-                          : 'DISCORD_CLIENT_ID=YOUR_APP_ID node discord-rpc-bridge.mjs';
-                        navigator.clipboard?.writeText(cmd);
-                        setCopiedCommand(true);
-                        window.setTimeout(() => setCopiedCommand(false), 1600);
-                      }}
-                      className="px-2.5 py-1.5 bg-[#313131] hover:bg-[#3E3E42] text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
-                    >
-                      {copiedCommand ? <Check className="w-3.5 h-3.5 text-[#89D185]" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedCommand ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-[#9D9D9D] leading-relaxed">
-                    Create a Discord Developer Portal application once, copy its Application ID above (upload an image asset
-                    named <span className="font-mono text-[#CCCCCC]">helium</span>), download the bridge, and run it —
-                    Discord updates automatically whenever Helium is open. Want it to launch silently with no terminal?
-                    Use the included <span className="font-mono text-[#CCCCCC]">desktop/</span> Electron wrapper.
-                  </p>
-                </div>
-              </div>
             </div>
           ) : !query && category === 'mcp' ? (
             <div className="p-5 bg-[#252526] border border-[#2B2B2B] space-y-3">
@@ -471,18 +392,152 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
           ) : !query && category === 'updates' ? (
-            <div className="p-5 bg-[#252526] border border-[#2B2B2B] space-y-3">
-              <h2 className="text-base font-medium text-white">Updates &amp; GitHub Releases</h2>
-              <p className="text-xs text-[#9D9D9D] leading-relaxed">
-                Configure your GitHub repository to check for new Helium releases automatically on startup.
-              </p>
-              <button
-                type="button"
-                onClick={onOpenReleases}
-                className="px-4 py-1.5 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-xs font-medium cursor-pointer"
-              >
-                Open Releases &amp; Updates
-              </button>
+            <div className="space-y-4 max-w-2xl">
+              <div className="p-5 bg-[#252526] border border-[#2B2B2B] space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-medium text-white">Updates</h2>
+                    <p className="text-xs text-[#9D9D9D] mt-0.5">
+                      Control how Helium checks, notifies, and installs new versions.
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono text-[#9CDCFE] tabular-nums">
+                    Installed: v{desktopUpdateState?.currentVersion || currentVersion}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5 pt-2 border-t border-[#2B2B2B]">
+                  <label className="flex items-start justify-between gap-4 cursor-pointer py-1">
+                    <div>
+                      <div className="text-[13px] text-white font-medium">Notify when updates are available</div>
+                      <div className="text-[11px] text-[#9D9D9D]">
+                        Check for new updates on startup and notify you when a newer version is ready.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={autoCheckUpdates}
+                      onChange={(e) =>
+                        onSaveUpdatePrefs?.({
+                          autoCheckUpdates: e.target.checked,
+                          autoDownloadUpdates,
+                          includePrereleases,
+                        })
+                      }
+                      className="w-4 h-4 accent-[#0078D4] mt-0.5 shrink-0"
+                    />
+                  </label>
+
+                  <label className="flex items-start justify-between gap-4 cursor-pointer py-1">
+                    <div>
+                      <div className="text-[13px] text-white font-medium">Download and install updates automatically</div>
+                      <div className="text-[11px] text-[#9D9D9D]">
+                        Automatically download updates in the background and install on restart.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={autoDownloadUpdates}
+                      onChange={(e) =>
+                        onSaveUpdatePrefs?.({
+                          autoCheckUpdates,
+                          autoDownloadUpdates: e.target.checked,
+                          includePrereleases,
+                        })
+                      }
+                      className="w-4 h-4 accent-[#0078D4] mt-0.5 shrink-0"
+                    />
+                  </label>
+
+                  <label className="flex items-start justify-between gap-4 cursor-pointer py-1">
+                    <div>
+                      <div className="text-[13px] text-white font-medium">Include pre-release updates</div>
+                      <div className="text-[11px] text-[#9D9D9D]">
+                        Receive early preview builds in addition to stable releases.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={includePrereleases}
+                      onChange={(e) =>
+                        onSaveUpdatePrefs?.({
+                          autoCheckUpdates,
+                          autoDownloadUpdates,
+                          includePrereleases: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 accent-[#0078D4] mt-0.5 shrink-0"
+                    />
+                  </label>
+                </div>
+
+                {(updateTag || desktopUpdateState?.status === 'downloading' || desktopUpdateState?.status === 'downloaded') && (
+                  <div className="p-3 bg-[#1E2A3A] border border-[#0078D4]/50 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-white">
+                      {desktopUpdateState?.status === 'downloading'
+                        ? `Downloading update v${desktopUpdateState.availableVersion}... (${desktopUpdateState.percent}%)`
+                        : desktopUpdateState?.status === 'downloaded'
+                          ? `Helium v${desktopUpdateState.availableVersion} is ready to install.`
+                          : `Update ${updateTag} is available.`}
+                    </div>
+                    {desktopUpdateState?.status === 'downloaded' && onRestartAndInstall && (
+                      <button
+                        type="button"
+                        onClick={onRestartAndInstall}
+                        className="px-3 py-1 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        Restart &amp; Install
+                      </button>
+                    )}
+                    {desktopUpdateState?.status !== 'downloaded' &&
+                      desktopUpdateState?.status !== 'downloading' &&
+                      desktopUpdateState?.supported &&
+                      onDownloadUpdate && (
+                        <button
+                          type="button"
+                          onClick={onDownloadUpdate}
+                          className="px-3 py-1 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download Update
+                        </button>
+                      )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#2B2B2B]">
+                  {onCheckUpdates && (
+                    <button
+                      type="button"
+                      disabled={checkingUpdates}
+                      onClick={async () => {
+                        setCheckingUpdates(true);
+                        try {
+                          await onCheckUpdates();
+                        } finally {
+                          setCheckingUpdates(false);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 bg-[#0078D4] hover:bg-[#1F8AD2] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {checkingUpdates ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      Check for Updates
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenReleases}
+                    className="px-3.5 py-1.5 bg-[#313131] hover:bg-[#3E3E42] text-[#CCCCCC] hover:text-white text-xs cursor-pointer"
+                  >
+                    View Release Notes
+                  </button>
+                </div>
+              </div>
             </div>
           ) : filtered.length === 0 ? (
             <p className="text-xs text-[#8A8A8A] py-8">No settings match &ldquo;{query}&rdquo;.</p>

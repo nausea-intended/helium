@@ -22,6 +22,7 @@ interface WelcomeViewProps {
   workspaces: ProjectWorkspace[];
   activeWorkspaceId: string | null;
   onCreateBlankWorkspace: () => void;
+  onOpenFolder?: () => void;
   onOpenWorkspace: (id: string) => void;
   onDeleteWorkspace: (id: string) => void;
   onImportFiles: () => void;
@@ -38,6 +39,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
   workspaces,
   activeWorkspaceId,
   onCreateBlankWorkspace,
+  onOpenFolder,
   onOpenWorkspace,
   onDeleteWorkspace,
   onImportFiles,
@@ -84,10 +86,24 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 pt-1">
+              {onOpenFolder && (
+                <button
+                  type="button"
+                  onClick={onOpenFolder}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0078D4] hover:bg-[#198CE3] text-white text-[13px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  Open Folder
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onCreateBlankWorkspace}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0078D4] hover:bg-[#198CE3] text-white text-[13px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-[13px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                  onOpenFolder
+                    ? 'bg-[#22262E]/90 hover:bg-[#2B303A] border border-[#343A46] text-[#E6E9EF]'
+                    : 'bg-[#0078D4] hover:bg-[#198CE3] text-white'
+                }`}
               >
                 <FilePlus className="w-4 h-4" />
                 New Project
@@ -95,9 +111,8 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
               <button
                 type="button"
                 onClick={onImportFiles}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#22262E]/90 hover:bg-[#2B303A] border border-[#343A46] text-[#E6E9EF] text-[13px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-3 py-2.5 rounded-lg bg-transparent hover:bg-[#22262E]/90 text-[#AEB6C4] hover:text-white text-[13px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <FolderOpen className="w-4 h-4" />
                 Import Files
               </button>
               <button
@@ -133,7 +148,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
                 <h2 className="text-[17px] font-semibold tracking-tight">Global Collaboration</h2>
               </div>
               <p className="text-[13.5px] text-[#A2AAB8] leading-relaxed flex-1">
-                Host rooms across countries using any Helium relay server. Share a single link for real-time edits, live cursors, comments, snapshots, and host controls.
+                Host rooms across networks with zero-config Worldwide P2P—or use your own relay server. Share a single link for real-time edits, live cursors, comments, snapshots, and host controls.
               </p>
               <div className="pt-1">
                 <button
@@ -262,8 +277,8 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
               />
               <ToolkitRow
                 icon={<Tag className="w-4 h-4 text-[#56A8FF]" />}
-                title="Releases & Updates"
-                description="Check GitHub Releases and manage desktop installer updates."
+                title="Updates & Release Notes"
+                description="Manage update notifications, auto-updates, and version release notes."
                 onClick={onOpenReleases}
               />
               <ToolkitRow

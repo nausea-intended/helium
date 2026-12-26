@@ -54,15 +54,18 @@ import {
   buildCollabInviteUrl,
   buildHexGradientPair,
   extractFoldersFromPaths,
+  extractInviteP2p,
   extractInviteServer,
   extractInviteToken,
   extractRoomCode,
   formatElapsed,
   getCollabServerDisplayHost,
   getCursorContrastText,
+  isLocalWindowOrigin,
   isValidHexColor,
   normalizeCollabWsUrl,
 } from '../lib/collab';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface CollabSidebarProps {
   room: CollabRoomSnapshot | null;
@@ -84,9 +87,17 @@ interface CollabSidebarProps {
   lockedFiles: Record<string, string | null>;
   workspaceFiles: string[];
   onHostSession: (defaultRole: 'editor' | 'viewer') => void;
-  onJoinSession: (code: string, password?: string, inviteToken?: string, serverUrl?: string) => void;
+  onJoinSession: (
+    code: string,
+    password?: string,
+    inviteToken?: string,
+    serverUrl?: string,
+    p2pPeerId?: string
+  ) => void;
   collabServerUrl: string;
   onChangeCollabServerUrl: (raw: string) => void;
+  p2pPeerId?: string | null;
+  p2pStatus?: 'idle' | 'connecting' | 'ready' | 'error';
   onLeaveSession: () => void;
   onEndSession: () => void;
   onWatchMember: (memberId: string | null) => void;
@@ -174,6 +185,8 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
   onJoinSession,
   collabServerUrl,
   onChangeCollabServerUrl,
+  p2pPeerId = null,
+  p2pStatus = 'idle',
   onLeaveSession,
   onEndSession,
   onWatchMember,
@@ -242,6 +255,15 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
   const [shareFolders, setShareFolders] = React.useState<Record<string, string>>({});
   const [dropActive, setDropActive] = React.useState(false);
   const [savedRooms, setSavedRooms] = React.useState<CollabHistorySummary[]>([]);
+  const [lanUrls, setLanUrls] = React.useState<string[]>([]);
+  const [serverTesting, setServerTesting] = React.useState(false);
+  const [pendingConfirm, setPendingConfirm] = React.useState<{
+    title: string;
+    message: string;
+    detail?: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
   const [nowTick, setNowTick] = React.useState(() => Date.now());
   const chatEndRef = React.useRef<HTMLDivElement | null>(null);
   const addFilesInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -261,6 +283,20 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
   React.useEffect(() => {
     if (!room) loadHistory();
   }, [room, loadHistory]);
+
+  React.useEffect(() => {
+    let active = true;
+    fetch('/api/collab/endpoints')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { lanUrls?: string[] } | null) => {
+        if (!active || !data || !Array.isArray(data.lanUrls)) return;
+        setLanUrls(data.lanUrls.filter((u): u is string => typeof u === 'string'));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [room?.code]);
 
   React.useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
@@ -371,11 +407,18 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
     if (!code) return;
     const token = extractInviteToken(joinInput);
     const server = extractInviteServer(joinInput);
+    const p2p = extractInviteP2p(joinInput);
     onClearError();
-    onJoinSession(code, joinPassword.trim() || undefined, token || undefined, server || undefined);
+    onJoinSession(
+      code,
+      joinPassword.trim() || undefined,
+      token || undefined,
+      server || undefined,
+      p2p || undefined
+    );
   };
 
-  const handleSaveServer = (e: React.FormEvent) => {
+  const handleSaveServer = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = serverDraft.trim();
     if (!trimmed) {
@@ -387,13 +430,29 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
     }
     const normalized = normalizeCollabWsUrl(trimmed);
     if (!normalized) {
-      setServerError('Enter a valid https:// or wss:// Helium server URL.');
+      setServerError('Enter a valid https:// or wss:// Helium relay URL.');
       return;
     }
+    setServerTesting(true);
     setServerError(null);
-    onChangeCollabServerUrl(normalized);
-    setServerSaved(true);
-    window.setTimeout(() => setServerSaved(false), 1500);
+    try {
+      const wsUrl = new URL(normalized);
+      const httpOrigin = `${wsUrl.protocol === 'wss:' ? 'https:' : 'http:'}//${wsUrl.host}`;
+      const res = await fetch(`${httpOrigin}/api/health`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!res.ok) {
+        setServerError(`Relay server responded with HTTP ${res.status}. Make sure it is a live Helium server.`);
+        return;
+      }
+      onChangeCollabServerUrl(normalized);
+      setServerSaved(true);
+      window.setTimeout(() => setServerSaved(false), 1800);
+    } catch {
+      setServerError(`Could not reach ${normalized.replace(/^wss?:\/\//, '')} — check the URL and make sure it is running.`);
+    } finally {
+      setServerTesting(false);
+    }
   };
 
   const saveName = () => {
@@ -811,7 +870,7 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                 type="text"
                 value={joinInput}
                 onChange={(e) => setJoinInput(e.target.value)}
-                placeholder="Room code (e.g. HE-4K9M) or link"
+                placeholder="Paste invite link or room code (HE-4K9M)"
                 className="w-full px-2.5 py-1.5 bg-[#313131] border border-[#3C3C3C] focus:border-[#0078D4] outline-none text-xs font-mono text-white"
               />
               <input
@@ -826,7 +885,7 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                 disabled={!joinInput.trim() || connState === 'connecting'}
                 className="w-full py-1.5 px-3 bg-[#313131] hover:bg-[#3E3E42] disabled:opacity-50 text-[#CCCCCC] hover:text-white text-xs cursor-pointer"
               >
-                Join Room
+                {connState === 'connecting' ? 'Connecting...' : 'Join Room'}
               </button>
             </form>
           )}
@@ -836,15 +895,17 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#BBBBBB]">
                   <Globe className="w-3.5 h-3.5 text-[#3794FF]" />
-                  COLLAB SERVER
+                  SHARING MODE
                 </span>
                 <span
-                  className={`text-[10px] truncate max-w-[130px] ${
-                    collabServerUrl ? 'text-[#89D185]' : 'text-[#8A8A8A]'
-                  }`}
-                  title={collabServerUrl || 'Using local Helium server'}
+                  className="text-[10px] truncate max-w-[140px] text-[#89D185]"
+                  title={collabServerUrl || 'Automatic Worldwide P2P WebRTC'}
                 >
-                  {collabServerUrl ? getCollabServerDisplayHost(collabServerUrl) : 'Local'}
+                  {collabServerUrl
+                    ? getCollabServerDisplayHost(collabServerUrl)
+                    : !isLocalWindowOrigin()
+                      ? 'Cloud Live'
+                      : 'Worldwide P2P'}
                 </span>
               </div>
               <input
@@ -854,18 +915,19 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                   setServerDraft(e.target.value);
                   if (serverError) setServerError(null);
                 }}
-                placeholder="https://your-helium-server.com"
+                placeholder="Optional custom Relay URL (https://...)"
                 className="w-full px-2.5 py-1.5 bg-[#313131] border border-[#3C3C3C] focus:border-[#0078D4] outline-none text-[11px] font-mono text-white"
               />
               {serverError && (
-                <div className="text-[10px] text-[#F48771]">{serverError}</div>
+                <div className="text-[10px] text-[#F48771] leading-snug">{serverError}</div>
               )}
               <div className="flex items-center gap-1.5">
                 <button
                   type="submit"
-                  className="flex-1 py-1 px-2 bg-[#313131] hover:bg-[#3E3E42] text-[#CCCCCC] hover:text-white text-[11px] cursor-pointer"
+                  disabled={serverTesting}
+                  className="flex-1 py-1 px-2 bg-[#313131] hover:bg-[#3E3E42] disabled:opacity-50 text-[#CCCCCC] hover:text-white text-[11px] cursor-pointer"
                 >
-                  {serverSaved ? 'Saved' : 'Save Server'}
+                  {serverTesting ? 'Checking...' : serverSaved ? 'Verified & Saved' : 'Verify & Save Relay'}
                 </button>
                 {collabServerUrl && (
                   <button
@@ -877,12 +939,16 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                     }}
                     className="py-1 px-2 bg-[#252526] hover:bg-[#3E3E42] border border-[#3C3C3C] text-[#9D9D9D] hover:text-white text-[11px] cursor-pointer"
                   >
-                    Use Local
+                    Use P2P
                   </button>
                 )}
               </div>
               <p className="text-[10px] text-[#8A8A8A] leading-relaxed">
-                Point to any hosted Helium server to collaborate across countries. Invite links include the relay automatically.
+                {collabServerUrl
+                  ? 'Invite links use your custom Relay server.'
+                  : !isLocalWindowOrigin()
+                    ? 'You are on a public Helium host — copied invite links work anywhere.'
+                    : 'Zero setup required: Host Session creates a Worldwide P2P link automatically so friends anywhere can paste it into Helium and join.'}
               </p>
             </form>
           </div>
@@ -955,14 +1021,23 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                         <button
                           type="button"
                           title="Delete saved session"
-                          onClick={async () => {
-                            try {
-                              await fetch(`/api/collab/history/${encodeURIComponent(hr.code)}`, { method: 'DELETE' });
-                              loadHistory();
-                            } catch {
-                              // ignore
-                            }
-                          }}
+                          onClick={() =>
+                            setPendingConfirm({
+                              title: 'Delete Saved Session',
+                              message: `Delete saved collaboration session "${hr.code}"?`,
+                              detail: `Workspace: ${hr.workspaceName} (${hr.snapshotCount} snapshots). This cannot be undone.`,
+                              confirmLabel: 'Delete Session',
+                              onConfirm: async () => {
+                                setPendingConfirm(null);
+                                try {
+                                  await fetch(`/api/collab/history/${encodeURIComponent(hr.code)}`, { method: 'DELETE' });
+                                  loadHistory();
+                                } catch {
+                                  // ignore
+                                }
+                              },
+                            })
+                          }
                           className="p-1 bg-[#313131] hover:bg-[#5A1D1D] text-[#9D9D9D] hover:text-white cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -995,11 +1070,29 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => copy('link', buildCollabInviteUrl(room.code, room.settings.inviteToken, collabServerUrl))}
-                  title="Copy invite link"
-                  className="px-2 py-1 bg-[#0078D4] hover:bg-[#1F8AD2] text-white text-[11px] font-medium cursor-pointer"
+                  disabled={!collabServerUrl && isLocalWindowOrigin() && isHost && p2pStatus === 'connecting'}
+                  onClick={() => {
+                    const preferredOrigin =
+                      !collabServerUrl && isLocalWindowOrigin() && lanUrls[0] ? lanUrls[0] : undefined;
+                    copy(
+                      'link',
+                      buildCollabInviteUrl(
+                        room.code,
+                        room.settings.inviteToken,
+                        collabServerUrl,
+                        preferredOrigin,
+                        isHost ? p2pPeerId : null
+                      )
+                    );
+                  }}
+                  title="Copy invite link to share anywhere"
+                  className="px-2 py-1 bg-[#0078D4] hover:bg-[#1F8AD2] disabled:opacity-60 text-white text-[11px] font-medium cursor-pointer"
                 >
-                  {copiedKey === 'link' ? 'Copied' : 'Copy Link'}
+                  {copiedKey === 'link'
+                    ? 'Copied Link'
+                    : !collabServerUrl && isLocalWindowOrigin() && isHost && p2pStatus === 'connecting'
+                      ? 'Preparing Link...'
+                      : 'Copy Link'}
                 </button>
               </div>
             </div>
@@ -1010,12 +1103,67 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
               </span>
               <span className="shrink-0 capitalize">{selfMember?.role || 'viewer'}</span>
             </div>
-            <div className="flex items-center gap-1 text-[10px] text-[#8A8A8A]">
-              <Globe className={`w-3 h-3 shrink-0 ${collabServerUrl ? 'text-[#89D185]' : 'text-[#6E7681]'}`} />
-              <span className="truncate" title={collabServerUrl || 'Connected via local Helium server'}>
-                {collabServerUrl ? `Relay: ${getCollabServerDisplayHost(collabServerUrl)}` : 'Local server'}
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="flex items-center gap-1 min-w-0">
+                <Globe
+                  className={`w-3 h-3 shrink-0 ${
+                    collabServerUrl || !isLocalWindowOrigin() || (p2pStatus === 'ready' && p2pPeerId)
+                      ? 'text-[#89D185]'
+                      : p2pStatus === 'connecting' || lanUrls[0]
+                        ? 'text-[#9CDCFE]'
+                        : 'text-[#CCA700]'
+                  }`}
+                />
+                <span
+                  className={`truncate ${
+                    collabServerUrl || !isLocalWindowOrigin() || (p2pStatus === 'ready' && p2pPeerId)
+                      ? 'text-[#89D185]'
+                      : p2pStatus === 'connecting' || lanUrls[0]
+                        ? 'text-[#9CDCFE]'
+                        : 'text-[#CCA700]'
+                  }`}
+                >
+                  {collabServerUrl
+                    ? `Relay: ${getCollabServerDisplayHost(collabServerUrl)}`
+                    : !isLocalWindowOrigin()
+                      ? `Cloud Live (${getCollabServerDisplayHost('')})`
+                      : !isHost
+                        ? 'Connected to host'
+                        : p2pStatus === 'ready' && p2pPeerId
+                          ? 'Worldwide P2P ready'
+                          : p2pStatus === 'connecting'
+                            ? 'Connecting Worldwide P2P...'
+                            : lanUrls[0]
+                              ? `Same Wi-Fi: ${lanUrls[0].replace(/^https?:\/\//, '')}`
+                              : 'This PC only'}
+                </span>
               </span>
+              {!collabServerUrl && isLocalWindowOrigin() && isHost && lanUrls[0] && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    copy(
+                      'wifi',
+                      buildCollabInviteUrl(room.code, room.settings.inviteToken, '', lanUrls[0], null)
+                    )
+                  }
+                  className="text-[10px] text-[#3794FF] hover:underline shrink-0 cursor-pointer"
+                  title="Copy browser-friendly link for someone on your same Wi-Fi"
+                >
+                  {copiedKey === 'wifi' ? 'Wi-Fi Copied' : 'Wi-Fi Link'}
+                </button>
+              )}
             </div>
+            {!collabServerUrl && isLocalWindowOrigin() && isHost && p2pStatus === 'ready' && p2pPeerId && (
+              <p className="text-[10px] text-[#8A8A8A] leading-snug">
+                Send the copied link to any friend (anywhere). They paste it into Helium → Join Room to connect live.
+              </p>
+            )}
+            {!collabServerUrl && isLocalWindowOrigin() && isHost && p2pStatus === 'error' && (
+              <p className="text-[10px] text-[#F48771] leading-snug">
+                P2P signaling unavailable on this network{lanUrls[0] ? ' — Wi-Fi Link still works locally' : ' — configure a Relay URL for remote friends'}.
+              </p>
+            )}
             <div className="flex items-center gap-1.5">
               {isHost && (
                 <button
@@ -1926,7 +2074,18 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
                                 {isHost && (
                                   <button
                                     type="button"
-                                    onClick={() => onDeleteSnapshot(s.id)}
+                                    onClick={() =>
+                                      setPendingConfirm({
+                                        title: 'Delete Snapshot',
+                                        message: `Delete snapshot "${s.label || 'Untitled'}"?`,
+                                        detail: 'This snapshot will be permanently removed from the session history.',
+                                        confirmLabel: 'Delete Snapshot',
+                                        onConfirm: () => {
+                                          setPendingConfirm(null);
+                                          onDeleteSnapshot(s.id);
+                                        },
+                                      })
+                                    }
                                     className="p-0.5 bg-[#313131] hover:bg-[#5A1D1D] text-[#9D9D9D] hover:text-white cursor-pointer ml-auto"
                                     title="Delete snapshot"
                                   >
@@ -2256,6 +2415,17 @@ export const CollabSidebar: React.FC<CollabSidebarProps> = ({
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || 'Confirm'}
+        message={pendingConfirm?.message || ''}
+        detail={pendingConfirm?.detail}
+        confirmLabel={pendingConfirm?.confirmLabel || 'Delete'}
+        danger
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => pendingConfirm?.onConfirm()}
+      />
     </div>
   );
 };

@@ -36,27 +36,32 @@ interface FileTreeProps {
   emptyFolders: string[];
   activePath: string;
   gitStatuses: Record<string, string>;
+  collapseAllToken?: number;
   onOpenFile: (path: string) => void;
   onOpenToSide: (path: string) => void;
   onPreviewFile: (path: string) => void;
   onCreateFileIn: (dirPath: string) => void;
   onCreateFolderIn: (dirPath: string) => void;
   onRenamePath: (oldPath: string, newPath: string) => void;
+  onRenameFolder?: (oldDir: string, newDir: string) => void;
   onDuplicateFile: (path: string) => void;
   onDeleteFile: (path: string) => void;
+  onDeleteFolder?: (dirPath: string) => void;
   onDropEntries?: (
     entries: Array<{ path: string; content: string; binaryBase64?: string }>,
     targetDir: string
   ) => void;
 }
 
-function fileIcon(path: string): React.ReactNode {
+export function fileIcon(path: string): React.ReactNode {
   const lower = path.toLowerCase();
   if (lower.endsWith('.json') || lower.endsWith('.jsonc')) return <FileJson className="w-3.5 h-3.5 text-[#CBCB41] shrink-0" />;
-  if (lower.endsWith('.rs')) return <FileCode className="w-3.5 h-3.5 text-[#CE9178] shrink-0" />;
+  if (lower.endsWith('.rs') || lower.endsWith('.go') || lower.endsWith('.py')) return <FileCode className="w-3.5 h-3.5 text-[#CE9178] shrink-0" />;
   if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return <FileCode className="w-3.5 h-3.5 text-[#519ABA] shrink-0" />;
   if (lower.endsWith('.js') || lower.endsWith('.jsx')) return <FileCode className="w-3.5 h-3.5 text-[#DCDCAA] shrink-0" />;
-  if (lower.endsWith('.md')) return <FileText className="w-3.5 h-3.5 text-[#519ABA] shrink-0" />;
+  if (lower.endsWith('.css') || lower.endsWith('.scss')) return <FileCode className="w-3.5 h-3.5 text-[#569CD6] shrink-0" />;
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return <FileCode className="w-3.5 h-3.5 text-[#E37933] shrink-0" />;
+  if (lower.endsWith('.md') || lower.endsWith('.mdx')) return <FileText className="w-3.5 h-3.5 text-[#519ABA] shrink-0" />;
   if (lower.endsWith('.erf') || lower.endsWith('.irf')) return <Package className="w-3.5 h-3.5 text-[#89D185] shrink-0" />;
   if (/\.(ico|png|jpg|jpeg|webp|gif|bmp|svg|wpd)$/i.test(lower)) {
     return <ImageIcon className="w-3.5 h-3.5 text-[#C586C0] shrink-0" />;
@@ -120,6 +125,17 @@ function buildTree(files: WorkspaceFile[], emptyFolders: string[]): TreeNode[] {
   return sortNodes(root.children);
 }
 
+function collectFolderPaths(nodes: TreeNode[]): string[] {
+  const out: string[] = [];
+  for (const n of nodes) {
+    if (n.kind === 'folder') {
+      out.push(n.path);
+      out.push(...collectFolderPaths(n.children));
+    }
+  }
+  return out;
+}
+
 const isPreviewable = (path: string) => /\.(md|markdown|html|htm|svg|png|jpg|jpeg|webp|gif|bmp|ico)$/i.test(path);
 
 export const FileTree: React.FC<FileTreeProps> = ({
@@ -127,21 +143,57 @@ export const FileTree: React.FC<FileTreeProps> = ({
   emptyFolders,
   activePath,
   gitStatuses,
+  collapseAllToken = 0,
   onOpenFile,
   onOpenToSide,
   onPreviewFile,
   onCreateFileIn,
   onCreateFolderIn,
   onRenamePath,
+  onRenameFolder,
   onDuplicateFile,
   onDeleteFile,
+  onDeleteFolder,
   onDropEntries,
 }) => {
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
-  const [renamingPath, setRenamingPath] = React.useState<string | null>(null);
+  const [renaming, setRenaming] = React.useState<{ path: string; kind: 'file' | 'folder' } | null>(null);
   const [renameDraft, setRenameDraft] = React.useState('');
   const [menu, setMenu] = React.useState<{ x: number; y: number; node: TreeNode } | null>(null);
   const [dropActive, setDropActive] = React.useState(false);
+
+  const tree = React.useMemo(() => buildTree(files, emptyFolders), [files, emptyFolders]);
+
+  // Collapse all folders when user triggers "Collapse Folders in Explorer"
+  React.useEffect(() => {
+    if (!collapseAllToken) return;
+    const collapsedMap: Record<string, boolean> = {};
+    for (const fp of collectFolderPaths(tree)) {
+      collapsedMap[fp] = false;
+    }
+    setExpanded(collapsedMap);
+  }, [collapseAllToken]);
+
+  // Auto-reveal parent folders when activePath changes
+  React.useEffect(() => {
+    if (!activePath || !activePath.includes('/')) return;
+    const segs = activePath.split('/').filter(Boolean);
+    segs.pop();
+    if (segs.length === 0) return;
+    setExpanded((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      let built = '';
+      for (const seg of segs) {
+        built = built ? `${built}/${seg}` : seg;
+        if (next[built] === false) {
+          next[built] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activePath]);
 
   const isBinaryFile = (name: string) =>
     /\.(png|jpe?g|webp|gif|bmp|ico|pdf|zip|woff2?|ttf|otf|mp3|wav|mp4|webm|erf|irf|bin|wasm)$/i.test(name);
@@ -170,7 +222,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
     prefix: string,
     out: Array<{ path: string; content: string; binaryBase64?: string }>
   ): Promise<void> => {
-    if (out.length >= 120) return;
+    if (out.length >= 200) return;
     if (entry.isFile) {
       const fileEntry = entry as FileSystemFileEntry;
       const file = await new Promise<File | null>((resolve) =>
@@ -184,16 +236,17 @@ export const FileTree: React.FC<FileTreeProps> = ({
     }
     if (entry.isDirectory) {
       const dirEntry = entry as FileSystemDirectoryEntry;
+      if (dirEntry.name === 'node_modules' || dirEntry.name === '.git') return;
       const reader = dirEntry.createReader();
       const nextPrefix = prefix ? `${prefix}/${dirEntry.name}` : dirEntry.name;
-      while (out.length < 120) {
+      while (out.length < 200) {
         const batch = await new Promise<FileSystemEntry[]>((resolve) =>
           reader.readEntries((items) => resolve(items), () => resolve([]))
         );
         if (!batch.length) break;
         for (const child of batch) {
           await traverseEntry(child, nextPrefix, out);
-          if (out.length >= 120) break;
+          if (out.length >= 200) break;
         }
       }
     }
@@ -214,7 +267,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
         await traverseEntry(entry, '', out);
       }
     } else {
-      for (const file of Array.from(e.dataTransfer.files || []).slice(0, 60)) {
+      for (const file of Array.from(e.dataTransfer.files || []).slice(0, 80)) {
         const item = await readFileEntryPayload(file, file.name);
         if (item) out.push(item);
       }
@@ -233,33 +286,49 @@ export const FileTree: React.FC<FileTreeProps> = ({
     };
   }, [menu]);
 
-  const tree = React.useMemo(() => buildTree(files, emptyFolders), [files, emptyFolders]);
-
   const toggleFolder = (path: string) => {
     setExpanded((prev) => ({ ...prev, [path]: prev[path] === false ? true : !(prev[path] ?? true) }));
   };
 
   const commitRename = () => {
-    if (!renamingPath) return;
-    const next = renameDraft.trim().replace(/^\/+/, '');
-    if (next && next !== renamingPath) {
-      onRenamePath(renamingPath, next);
+    if (!renaming) return;
+    const next = renameDraft.trim().replace(/^\/+|\/+$/g, '');
+    if (next && next !== renaming.path) {
+      if (renaming.kind === 'folder') {
+        onRenameFolder?.(renaming.path, next);
+      } else {
+        onRenamePath(renaming.path, next);
+      }
     }
-    setRenamingPath(null);
+    setRenaming(null);
     setRenameDraft('');
   };
+
+  const renderIndentGuides = (depth: number) =>
+    depth > 0 ? (
+      <span aria-hidden="true" className="pointer-events-none">
+        {Array.from({ length: depth }).map((_, i) => (
+          <span
+            key={i}
+            style={{ left: 13 + i * 12 }}
+            className="absolute top-0 bottom-0 w-px bg-[#2A2D32]"
+          />
+        ))}
+      </span>
+    ) : null;
 
   const renderNodes = (nodes: TreeNode[], depth: number): React.ReactNode =>
     nodes.map((node) => {
       const isOpen = expanded[node.path] !== false;
       const isActive = activePath === node.path;
-      const isRenaming = renamingPath === node.path;
+      const isRenaming = renaming?.path === node.path && renaming.kind === node.kind;
       const dirty = node.file && !node.file.binaryBase64 && node.file.content !== node.file.savedContent;
       const gStatus = node.kind === 'file' ? gitStatuses[node.path] : undefined;
 
       if (isRenaming) {
         return (
-          <div key={node.path} style={{ paddingLeft: 10 + depth * 12 }} className="pr-2 py-0.5">
+          <div key={`${node.kind}:${node.path}`} style={{ paddingLeft: 10 + depth * 12 }} className="pr-2 py-0.5 relative">
+            {renderIndentGuides(depth)}
             <input
               autoFocus
               value={renameDraft}
@@ -268,7 +337,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') commitRename();
                 if (e.key === 'Escape') {
-                  setRenamingPath(null);
+                  setRenaming(null);
                   setRenameDraft('');
                 }
               }}
@@ -280,30 +349,61 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
       if (node.kind === 'folder') {
         return (
-          <div key={node.path}>
-            <button
-              type="button"
-              onClick={() => toggleFolder(node.path)}
+          <div key={`folder:${node.path}`}>
+            <div
+              style={{ paddingLeft: 8 + depth * 12 }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 setMenu({ x: e.clientX, y: e.clientY, node });
               }}
-              style={{ paddingLeft: 8 + depth * 12 }}
-              className="w-full pr-2 h-[23px] flex items-center gap-1 text-left text-[12px] text-[#CCCCCC] hover:bg-[#2A2D2E] cursor-pointer"
+              className="group relative pr-1.5 h-[22px] flex items-center justify-between gap-1 text-[12px] text-[#CCCCCC] hover:bg-[#2A2D2E]"
             >
-              {isOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#9D9D9D]" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#9D9D9D]" />
-              )}
-              {isOpen ? (
-                <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#DCB67A]" />
-              ) : (
-                <Folder className="w-3.5 h-3.5 shrink-0 text-[#DCB67A]" />
-              )}
-              <span className="truncate">{node.name}</span>
-            </button>
+              {renderIndentGuides(depth)}
+              <button
+                type="button"
+                onClick={() => toggleFolder(node.path)}
+                className="flex-1 min-w-0 flex items-center gap-1 text-left cursor-pointer"
+              >
+                {isOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#9D9D9D]" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#9D9D9D]" />
+                )}
+                {isOpen ? (
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#DCB67A]" />
+                ) : (
+                  <Folder className="w-3.5 h-3.5 shrink-0 text-[#DCB67A]" />
+                )}
+                <span className="truncate">{node.name}</span>
+              </button>
+              <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExpanded((prev) => ({ ...prev, [node.path]: true }));
+                    onCreateFileIn(node.path);
+                  }}
+                  title="New File..."
+                  className="p-0.5 text-[#9D9D9D] hover:text-white cursor-pointer"
+                >
+                  <FilePlus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExpanded((prev) => ({ ...prev, [node.path]: true }));
+                    onCreateFolderIn(node.path);
+                  }}
+                  title="New Folder..."
+                  className="p-0.5 text-[#9D9D9D] hover:text-white cursor-pointer"
+                >
+                  <FolderPlus className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
             {isOpen && node.children.length > 0 && renderNodes(node.children, depth + 1)}
           </div>
         );
@@ -311,17 +411,18 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
       return (
         <div
-          key={node.path}
+          key={`file:${node.path}`}
           style={{ paddingLeft: 20 + depth * 12 }}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
             setMenu({ x: e.clientX, y: e.clientY, node });
           }}
-          className={`group pr-2 h-[23px] flex items-center justify-between gap-1.5 text-[12px] cursor-pointer ${
+          className={`group relative pr-2 h-[22px] flex items-center justify-between gap-1.5 text-[12px] cursor-pointer ${
             isActive ? 'bg-[#04395E] text-white' : 'hover:bg-[#2A2D2E]'
           }`}
         >
+          {renderIndentGuides(depth)}
           <button
             type="button"
             onClick={() => onOpenFile(node.path)}
@@ -343,7 +444,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setRenamingPath(node.path);
+                setRenaming({ path: node.path, kind: 'file' });
                 setRenameDraft(node.path);
               }}
               title="Rename"
@@ -393,14 +494,40 @@ export const FileTree: React.FC<FileTreeProps> = ({
       {menu && (
         <div
           onClick={(e) => e.stopPropagation()}
-          style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 240) }}
-          className="fixed z-50 min-w-[175px] py-1 bg-[#252526] border border-[#3C3C3C] shadow-[0_8px_24px_rgba(0,0,0,0.5)] text-[12px]"
+          style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 250) }}
+          className="fixed z-50 min-w-[178px] py-1 bg-[#252526] border border-[#3C3C3C] shadow-[0_8px_24px_rgba(0,0,0,0.5)] text-[12px]"
         >
           {menu.node.kind === 'folder' ? (
             <>
               <CtxItem icon={<FilePlus className="w-3.5 h-3.5" />} label="New File..." onClick={() => { setMenu(null); onCreateFileIn(menu.node.path); }} />
               <CtxItem icon={<FolderPlus className="w-3.5 h-3.5" />} label="New Folder..." onClick={() => { setMenu(null); onCreateFolderIn(menu.node.path); }} />
+              <div className="my-1 border-t border-[#3C3C3C]" />
+              {onRenameFolder && (
+                <CtxItem
+                  icon={<Pencil className="w-3.5 h-3.5" />}
+                  label="Rename Folder"
+                  onClick={() => {
+                    setRenaming({ path: menu.node.path, kind: 'folder' });
+                    setRenameDraft(menu.node.path);
+                    setMenu(null);
+                  }}
+                />
+              )}
               <CtxItem icon={<Copy className="w-3.5 h-3.5" />} label="Copy Path" onClick={() => { navigator.clipboard?.writeText(menu.node.path).catch(() => {}); setMenu(null); }} />
+              {onDeleteFolder && (
+                <>
+                  <div className="my-1 border-t border-[#3C3C3C]" />
+                  <CtxItem
+                    icon={<Trash2 className="w-3.5 h-3.5 text-[#F14C4C]" />}
+                    label="Delete Folder"
+                    onClick={() => {
+                      const target = menu.node.path;
+                      setMenu(null);
+                      onDeleteFolder(target);
+                    }}
+                  />
+                </>
+              )}
             </>
           ) : (
             <>
@@ -410,7 +537,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
                 <CtxItem icon={<Eye className="w-3.5 h-3.5" />} label="Open Preview" onClick={() => { setMenu(null); onPreviewFile(menu.node.path); }} />
               )}
               <div className="my-1 border-t border-[#3C3C3C]" />
-              <CtxItem icon={<Pencil className="w-3.5 h-3.5" />} label="Rename" onClick={() => { setRenamingPath(menu.node.path); setRenameDraft(menu.node.path); setMenu(null); }} />
+              <CtxItem icon={<Pencil className="w-3.5 h-3.5" />} label="Rename" onClick={() => { setRenaming({ path: menu.node.path, kind: 'file' }); setRenameDraft(menu.node.path); setMenu(null); }} />
               <CtxItem icon={<Copy className="w-3.5 h-3.5" />} label="Duplicate" onClick={() => { setMenu(null); onDuplicateFile(menu.node.path); }} />
               <CtxItem icon={<Copy className="w-3.5 h-3.5" />} label="Copy Path" onClick={() => { navigator.clipboard?.writeText(menu.node.path).catch(() => {}); setMenu(null); }} />
               <div className="my-1 border-t border-[#3C3C3C]" />

@@ -3,6 +3,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
@@ -35,6 +36,7 @@ interface HeliumConfig {
   releaseRepo: string;
   currentVersion: string;
   autoCheckUpdates: boolean;
+  autoDownloadUpdates: boolean;
   includePrereleases: boolean;
 }
 
@@ -192,8 +194,9 @@ const DEFAULT_RELEASE_REPO = 'nausea-intended/helium';
 
 const DEFAULT_CONFIG: HeliumConfig = {
   releaseRepo: DEFAULT_RELEASE_REPO,
-  currentVersion: '1.0.0',
+  currentVersion: '1.1.1',
   autoCheckUpdates: true,
+  autoDownloadUpdates: true,
   includePrereleases: false,
 };
 
@@ -322,8 +325,9 @@ function readConfig(): HeliumConfig {
       currentVersion:
         typeof parsed.currentVersion === 'string' && parsed.currentVersion.trim()
           ? parsed.currentVersion.trim()
-          : '1.0.0',
+          : '1.1.1',
       autoCheckUpdates: typeof parsed.autoCheckUpdates === 'boolean' ? parsed.autoCheckUpdates : true,
+      autoDownloadUpdates: typeof parsed.autoDownloadUpdates === 'boolean' ? parsed.autoDownloadUpdates : true,
       includePrereleases: typeof parsed.includePrereleases === 'boolean' ? parsed.includePrereleases : false,
     };
   } catch {
@@ -1220,6 +1224,36 @@ async function startServer(): Promise<void> {
   ensureDirs();
   const app = express();
   app.use(express.json({ limit: '16mb' }));
+  let boundPort = PORT;
+
+  // Allow cross-origin health & collab info checks when used as an Internet Relay from Desktop or web
+  app.use((req, res, next) => {
+    if (req.path === '/api/health' || req.path === '/api/collab/info') {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      if (req.method === 'OPTIONS') return res.sendStatus(204);
+    }
+    next();
+  });
+
+  // When Desktop opens 0.0.0.0 for LAN collaboration, keep sensitive host APIs restricted to loopback
+  if (process.env.HELIUM_LOCAL_GUARD === '1') {
+    app.use('/api', (req, res, next) => {
+      if (isLoopbackRequest(req)) return next();
+      if (
+        req.path === '/health' ||
+        req.path === '/collab/info' ||
+        req.path === '/collab/endpoints' ||
+        req.path === '/releases' ||
+        req.path === '/config'
+      ) {
+        return next();
+      }
+      return res.status(403).json({
+        error: 'Host workstation endpoints are restricted to local loopback; only live collaboration is shared on the network.',
+      });
+    });
+  }
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, name: 'helium', version: readConfig().currentVersion });
@@ -1691,11 +1725,11 @@ async function startServer(): Promise<void> {
   app.put('/api/config', (req, res) => {
     const current = readConfig();
     const nextRepoRaw = typeof req.body?.releaseRepo === 'string' ? req.body.releaseRepo : current.releaseRepo;
-    let cleanedRepo = DEFAULT_RELEASE_REPO;
+    let cleanedRepo = current.releaseRepo || DEFAULT_RELEASE_REPO;
     if (nextRepoRaw.trim()) {
       const valid = safeRepo(nextRepoRaw);
       if (!valid) {
-        return res.status(400).json({ error: 'Enter a valid GitHub repository (e.g. nausea-intended/helium or its GitHub URL).' });
+        return res.status(400).json({ error: 'Invalid release repository.' });
       }
       cleanedRepo = valid;
     }
@@ -1707,6 +1741,10 @@ async function startServer(): Promise<void> {
           : current.currentVersion,
       autoCheckUpdates:
         typeof req.body?.autoCheckUpdates === 'boolean' ? req.body.autoCheckUpdates : current.autoCheckUpdates,
+      autoDownloadUpdates:
+        typeof req.body?.autoDownloadUpdates === 'boolean'
+          ? req.body.autoDownloadUpdates
+          : current.autoDownloadUpdates,
       includePrereleases:
         typeof req.body?.includePrereleases === 'boolean' ? req.body.includePrereleases : current.includePrereleases,
     };
@@ -2740,6 +2778,35 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // Discover LAN / Wi-Fi shareable URLs so desktop users never share dead 127.0.0.1 links
+  app.get('/api/collab/endpoints', (req, res) => {
+    const hostHeader = String(req.headers.host || '').split(':')[0].toLowerCase();
+    const isLoopbackHost =
+      !hostHeader || hostHeader === 'localhost' || hostHeader === '127.0.0.1' || hostHeader === '::1';
+    const ifaces = os.networkInterfaces();
+    const candidates: string[] = [];
+    for (const entries of Object.values(ifaces)) {
+      if (!entries) continue;
+      for (const iface of entries) {
+        if (iface.family !== 'IPv4' || iface.internal || !iface.address) continue;
+        if (iface.address.startsWith('169.254.')) continue; // skip link-local APIPA
+        candidates.push(iface.address);
+      }
+    }
+    // Prefer standard home/office LAN ranges first (192.168.*, 10.*, 172.16-31.*)
+    candidates.sort((a, b) => {
+      const score = (ip: string) =>
+        ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3;
+      return score(a) - score(b);
+    });
+    const lanUrls = candidates.slice(0, 6).map((ip) => `http://${ip}:${boundPort}`);
+    res.json({
+      isLoopbackHost,
+      port: boundPort,
+      lanUrls,
+    });
+  });
+
   // Local Discord-style Rich Presence state endpoint (consumed by optional local Discord RPC bridge)
   let currentPresence: Record<string, unknown> = {
     enabled: true,
@@ -3135,6 +3202,7 @@ async function startServer(): Promise<void> {
   httpServer.listen(PORT, HOST, () => {
     const addr = httpServer.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : PORT;
+    boundPort = actualPort;
     console.log(`Helium server listening on http://127.0.0.1:${actualPort} (MCP local: /mcp, Collab WS: /ws/collab)`);
     // Auto-unpack and activate enabled extensions in the background
     (async () => {

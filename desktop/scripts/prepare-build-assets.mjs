@@ -167,26 +167,28 @@ async function main() {
   const svgPath = path.join(repoRoot, 'public', 'helium-icon.svg');
   const iconSvgBuf = fs.existsSync(svgPath) ? fs.readFileSync(svgPath) : Buffer.from(SQUIRCLE_ICON_SVG, 'utf8');
 
-  // 1. icon.png (512x512 crisp squircle)
-  const icon512Png = await sharp(iconSvgBuf, { density: 384 })
-    .resize(512, 512)
+  // 1. icon.png (1024x1024 crisp squircle for macOS .icns, Linux, and WPF Window.Icon)
+  const icon1024Png = await sharp(iconSvgBuf, { density: 512 })
+    .resize(1024, 1024)
     .png()
     .toBuffer();
-  fs.writeFileSync(path.join(buildDir, 'icon.png'), icon512Png);
+  fs.writeFileSync(path.join(buildDir, 'icon.png'), icon1024Png);
 
-  // 2. icon.ico (16, 32, 48, 64, 128 BGRA BMP entries + 256 PNG entry)
-  const icoEntries = [];
+  // 2. icon.ico (16, 32, 48, 64, 128 BGRA BMP entries + 256 PNG entry for electron-builder/NSIS)
+  //    setup-icon.ico (16, 32, 48, 64, 128 BGRA BMP entries only — .NET 4.0 csc.exe rejects PNG ICO entries with CS1567)
+  const bmpIcoEntries = [];
   for (const size of [16, 32, 48, 64, 128]) {
     const { data } = await sharp(iconSvgBuf, { density: 384 })
       .resize(size, size)
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
-    icoEntries.push({ size, data: encodeIcoBmpEntry(size, data) });
+    bmpIcoEntries.push({ size, data: encodeIcoBmpEntry(size, data) });
   }
+  fs.writeFileSync(path.join(buildDir, 'setup-icon.ico'), buildIco(bmpIcoEntries));
+
   const png256 = await sharp(iconSvgBuf, { density: 384 }).resize(256, 256).png().toBuffer();
-  icoEntries.push({ size: 256, data: png256 });
-  fs.writeFileSync(path.join(buildDir, 'icon.ico'), buildIco(icoEntries));
+  fs.writeFileSync(path.join(buildDir, 'icon.ico'), buildIco([...bmpIcoEntries, { size: 256, data: png256 }]));
 
   // 3. installer/logo.png (128x128 transparent H ribbon)
   const logoOut = path.join(installerDir, 'logo.png');

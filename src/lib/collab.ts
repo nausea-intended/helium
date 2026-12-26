@@ -600,17 +600,30 @@ export function formatElapsed(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+function parseCollabInviteUri(input: string): URL | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  try {
+    if (/^(https?|helium):\/\//i.test(trimmed)) {
+      return new URL(trimmed);
+    }
+    if (trimmed.startsWith('?') || /^collab=/i.test(trimmed)) {
+      const qs = trimmed.startsWith('?') ? trimmed : `?${trimmed}`;
+      return new URL(`helium://join${qs}`);
+    }
+  } catch {
+    // invalid URI
+  }
+  return null;
+}
+
 export function extractRoomCode(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return '';
-  try {
-    if (/^https?:\/\//i.test(trimmed)) {
-      const url = new URL(trimmed);
-      const param = url.searchParams.get('collab');
-      if (param) return param.trim().toUpperCase();
-    }
-  } catch {
-    // fall through
+  const url = parseCollabInviteUri(trimmed);
+  if (url) {
+    const param = url.searchParams.get('collab') || url.searchParams.get('code');
+    if (param) return param.trim().toUpperCase();
   }
   return trimmed.toUpperCase();
 }
@@ -660,8 +673,23 @@ export function saveCollabServerUrl(raw: string): string {
   return normalized;
 }
 
+export function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return !h || h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+export function isLocalWindowOrigin(): boolean {
+  if (typeof window === 'undefined') return true;
+  return isLoopbackHostname(window.location.hostname);
+}
+
 export function getCollabServerDisplayHost(wsUrl: string): string {
-  if (!wsUrl) return 'This server (local)';
+  if (!wsUrl) {
+    if (typeof window !== 'undefined' && !isLoopbackHostname(window.location.hostname)) {
+      return `Cloud (${window.location.host})`;
+    }
+    return 'This PC (localhost)';
+  }
   try {
     return new URL(wsUrl).host;
   } catch {
@@ -669,65 +697,83 @@ export function getCollabServerDisplayHost(wsUrl: string): string {
   }
 }
 
-export function buildCollabInviteUrl(code: string, inviteToken?: string, serverWsUrl?: string): string {
+export function buildCollabInviteUrl(
+  code: string,
+  inviteToken?: string,
+  serverWsUrl?: string,
+  preferredOrigin?: string,
+  p2pPeerId?: string | null
+): string {
   const cleanServer = serverWsUrl ? normalizeCollabWsUrl(serverWsUrl) : '';
   if (typeof window === 'undefined') {
     const qs = new URLSearchParams({ collab: code });
     if (inviteToken) qs.set('token', inviteToken);
     if (cleanServer) qs.set('server', cleanServer);
+    if (p2pPeerId) qs.set('p2p', p2pPeerId);
     return `?${qs.toString()}`;
   }
-  // If using a remote relay server, build the invite link on that server's HTTPS origin
-  // so anyone in another country can open it in the browser OR paste it into Helium desktop.
-  let baseHref = window.location.href;
+
+  // Priority 1: Explicit Relay server -> share link pointing to relay's HTTPS origin
   if (cleanServer) {
+    let baseHref = window.location.href;
     try {
       const wsParsed = new URL(cleanServer);
       const httpProto = wsParsed.protocol === 'wss:' ? 'https:' : 'http:';
       baseHref = `${httpProto}//${wsParsed.host}/`;
     } catch {
-      // fallback to current href
+      // fallback
     }
+    const url = new URL(baseHref);
+    url.searchParams.set('collab', code);
+    if (inviteToken) url.searchParams.set('token', inviteToken);
+    else url.searchParams.delete('token');
+    url.searchParams.set('server', cleanServer);
+    return url.toString();
   }
-  const url = new URL(baseHref);
+
+  // Priority 2: Worldwide P2P link when running locally / on Desktop (works anywhere across the internet!)
+  if (p2pPeerId && isLocalWindowOrigin()) {
+    const qs = new URLSearchParams({ collab: code, p2p: p2pPeerId });
+    if (inviteToken) qs.set('token', inviteToken);
+    return `helium://join?${qs.toString()}`;
+  }
+
+  // Priority 3: Preferred LAN origin or current public web URL
+  const url = new URL(preferredOrigin || window.location.href);
   url.searchParams.set('collab', code);
   if (inviteToken) url.searchParams.set('token', inviteToken);
   else url.searchParams.delete('token');
-  if (cleanServer) url.searchParams.set('server', cleanServer);
-  else url.searchParams.delete('server');
+  url.searchParams.delete('server');
+  url.searchParams.delete('p2p');
   return url.toString();
 }
 
 export function extractInviteToken(input: string): string {
-  const trimmed = input.trim();
-  if (!trimmed) return '';
-  try {
-    if (/^https?:\/\//i.test(trimmed)) {
-      const url = new URL(trimmed);
-      return url.searchParams.get('token')?.trim() || '';
-    }
-  } catch {
-    // ignore
-  }
-  return '';
+  const url = parseCollabInviteUri(input);
+  return url?.searchParams.get('token')?.trim() || '';
+}
+
+export function extractInviteP2p(input: string): string {
+  const url = parseCollabInviteUri(input);
+  return url?.searchParams.get('p2p')?.trim() || '';
 }
 
 export function extractInviteServer(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return '';
-  try {
-    if (/^https?:\/\//i.test(trimmed)) {
-      const url = new URL(trimmed);
-      const explicit = url.searchParams.get('server')?.trim();
-      if (explicit) return normalizeCollabWsUrl(explicit);
-      // If pasted invite URL points at a different host than the current window,
-      // connect directly to that host's /ws/collab endpoint automatically.
-      if (typeof window !== 'undefined' && url.host !== window.location.host) {
-        return normalizeCollabWsUrl(url.origin);
-      }
-    }
-  } catch {
-    // ignore
+  const url = parseCollabInviteUri(trimmed);
+  if (!url) return '';
+  const explicit = url.searchParams.get('server')?.trim();
+  if (explicit) return normalizeCollabWsUrl(explicit);
+  // If pasted HTTP(S) invite URL points at a different host than the current window (and is not P2P),
+  // connect directly to that host's /ws/collab endpoint automatically.
+  if (
+    (url.protocol === 'http:' || url.protocol === 'https:') &&
+    !url.searchParams.get('p2p') &&
+    typeof window !== 'undefined' &&
+    url.host !== window.location.host
+  ) {
+    return normalizeCollabWsUrl(url.origin);
   }
   return '';
 }
@@ -756,6 +802,12 @@ export function getUrlCollabServer(): string {
   if (typeof window === 'undefined') return '';
   const raw = new URLSearchParams(window.location.search).get('server');
   return raw ? normalizeCollabWsUrl(raw) : '';
+}
+
+export function getUrlCollabP2p(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('p2p');
+  return raw && raw.trim() ? raw.trim() : null;
 }
 
 export function getUrlCollabToken(): string | null {

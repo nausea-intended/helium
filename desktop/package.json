@@ -2,7 +2,7 @@
   "name": "helium-desktop",
   "productName": "Helium",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.1",
   "author": {
     "name": "nausea-intended",
     "email": "noreply@github.com"
@@ -88,8 +88,7 @@
       "installerHeaderIcon": "build/icon.ico",
       "installerSidebar": "build/installerSidebar.bmp",
       "uninstallerSidebar": "build/installerSidebar.bmp",
-      "installerHeader": "build/installerHeader.bmp",
-      "include": "build/installer.nsh"
+      "installerHeader": "build/installerHeader.bmp"
     },
     "mac": {
       "icon": "build/icon.png",

@@ -22,6 +22,7 @@ import {
   loadMcpCursorColor,
   saveMcpCursorColor,
 } from '../lib/collab';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface McpTool {
   name: string;
@@ -118,6 +119,7 @@ export const McpView: React.FC<McpViewProps> = ({
   const mcpCursorColor = externalMcpColor && isValidHexColor(externalMcpColor) ? externalMcpColor : localMcpColor;
   const [mcpHexDraft, setMcpHexDraft] = React.useState<string>(mcpCursorColor);
   const mcpStyleElRef = React.useRef<HTMLStyleElement | null>(null);
+  const [pendingDeleteServer, setPendingDeleteServer] = React.useState<McpServerEntry | null>(null);
 
   React.useEffect(() => {
     setMcpHexDraft(mcpCursorColor);
@@ -970,7 +972,7 @@ export const McpView: React.FC<McpViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDelete(srv.id)}
+                          onClick={() => setPendingDeleteServer(srv)}
                           className="p-1.5 bg-[#313131] hover:bg-[#5A1D1D] text-[#CCCCCC] hover:text-white cursor-pointer"
                           title="Remove server"
                         >
@@ -1045,6 +1047,21 @@ export const McpView: React.FC<McpViewProps> = ({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteServer)}
+        title="Remove MCP Server"
+        message={`Remove connected MCP server "${pendingDeleteServer?.name || ''}"?`}
+        detail={pendingDeleteServer?.url}
+        confirmLabel="Remove Server"
+        danger
+        onCancel={() => setPendingDeleteServer(null)}
+        onConfirm={() => {
+          const target = pendingDeleteServer;
+          setPendingDeleteServer(null);
+          if (target) handleDelete(target.id);
+        }}
+      />
     </div>
   );
 };

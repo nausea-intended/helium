@@ -20,10 +20,19 @@ if (-not (Test-Path $PayloadPath)) {
 
 $keyArt = Join-Path $scriptDir 'keyart.png'
 $logo = Join-Path $scriptDir 'logo.png'
-$icon = Join-Path $scriptDir '..\build\icon.ico'
+$setupIcon = Join-Path $scriptDir '..\build\setup-icon.ico'
+if (-not (Test-Path $setupIcon)) {
+  $setupIcon = Join-Path $scriptDir '..\build\icon.ico'
+}
 $appIconPng = Join-Path $scriptDir '..\build\icon.png'
 $manifest = Join-Path $scriptDir 'app.manifest'
 $source = Join-Path $scriptDir 'HeliumSetup.cs'
+
+foreach ($req in @($keyArt, $logo, $setupIcon, $appIconPng, $manifest, $source)) {
+  if (-not (Test-Path $req)) {
+    throw "Required setup asset not found: $req"
+  }
+}
 
 $cleanVer = $Version.TrimStart('v')
 $parts = $cleanVer.Split('.')
@@ -49,13 +58,13 @@ try {
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
   }
 
-  $args = @(
+  $cscArgs = @(
     '/nologo',
     '/target:winexe',
     '/platform:x64',
     '/optimize+',
     "/out:$OutputPath",
-    "/win32icon:$icon",
+    "/win32icon:$setupIcon",
     "/win32manifest:$manifest",
     "/lib:$fwDir",
     "/lib:$wpfDir",
@@ -73,8 +82,8 @@ try {
     $asmInfoPath
   )
 
-  Write-Host "Compiling Helium Setup v$cleanVer -> $OutputPath"
-  & $csc @args
+  Write-Host "Compiling Helium Setup v$cleanVer -> $OutputPath (icon: $setupIcon)"
+  & $csc @cscArgs
   if ($LASTEXITCODE -ne 0) {
     throw "csc.exe failed with exit code $LASTEXITCODE"
   }

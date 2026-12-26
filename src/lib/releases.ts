@@ -37,11 +37,17 @@ export interface HeliumDesktopBridge {
   getAppVersion: () => Promise<string>;
   getUpdateState: () => Promise<DesktopUpdateState>;
   setUpdateRepo: (repo: string) => Promise<DesktopUpdateState>;
+  setUpdatePrefs?: (prefs: {
+    autoCheckUpdates?: boolean;
+    autoDownloadUpdates?: boolean;
+    includePrereleases?: boolean;
+  }) => Promise<DesktopUpdateState>;
   checkForUpdates: () => Promise<DesktopUpdateState>;
   downloadUpdate: () => Promise<DesktopUpdateState>;
   quitAndInstall: () => Promise<void>;
   openExternal?: (url: string) => Promise<boolean>;
   onUpdateState: (callback: (state: DesktopUpdateState) => void) => () => void;
+  onDeepLink?: (callback: (url: string) => void) => () => void;
 }
 
 export function getHeliumDesktop(): HeliumDesktopBridge | null {
